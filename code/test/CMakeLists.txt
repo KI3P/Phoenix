@@ -165,12 +165,16 @@ target_link_libraries(all_ParamSave_tests GTest::gtest_main)
 add_executable(all_SWRCalibration_tests SWRCalibration_test.cpp ../src/PhoenixSketch/SWRCalibration.cpp)
 target_link_libraries(all_SWRCalibration_tests GTest::gtest_main)
 
+add_executable(all_SWRDiode_tests SWRDiode_test.cpp ../src/PhoenixSketch/SWRDiode.cpp)
+target_link_libraries(all_SWRDiode_tests GTest::gtest_main)
+
 add_executable(all_PowerMeter_tests PowerMeter_test.cpp ../src/PhoenixSketch/PowerMeter.cpp)
 target_link_libraries(all_PowerMeter_tests GTest::gtest_main)
 
 include(GoogleTest)
 gtest_discover_tests(all_ParamSave_tests)
 gtest_discover_tests(all_SWRCalibration_tests)
+gtest_discover_tests(all_SWRDiode_tests)
 gtest_discover_tests(all_PowerMeter_tests)
 gtest_discover_tests(all_RFboard_tests)
 gtest_discover_tests(all_ModeSm_tests)
