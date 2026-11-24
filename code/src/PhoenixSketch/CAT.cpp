@@ -17,6 +17,9 @@ If not, see <https://www.gnu.org/licenses/>.
 */
 
 #include "CAT.h"
+#ifdef USE_ANALOG_SWR
+#include "SWRDiode.h"
+#endif
 
 // Kenwood TS-480 CAT Interface (partial)
 //
@@ -116,6 +119,10 @@ char *AT_read(  char* cmd );
 char *AX_write( char* cmd );
 char *AX_read(  char* cmd );
 char *AY_write( char* cmd );
+#ifdef USE_ANALOG_SWR
+char *BQ_write( char* cmd );
+char *BQ_read(  char* cmd );
+#endif
 
 typedef struct  {
     char name[3];   //two chars plus zero terminator
@@ -136,7 +143,11 @@ typedef struct  {
 // omitted is expressed by putting the *write* function in BOTH slots, with
 // set_len covering the parameterised form and read_len the bare one. TX and RX
 // below are the only such commands. Do not "fix" them by writing a read handler.
+#ifdef USE_ANALOG_SWR
+#define NUM_SUPPORTED_COMMANDS 45
+#else
 #define NUM_SUPPORTED_COMMANDS 44
+#endif
 valid_command valid_commands[ NUM_SUPPORTED_COMMANDS ] =
     {
         { "AC", 3+3,3, AC_write, AC_read },  // antenna tuner: TX-AT in/thru, start/stop tuning
@@ -191,6 +202,9 @@ valid_command valid_commands[ NUM_SUPPORTED_COMMANDS ] =
         { "AX", 3+1,3, AX_write, AX_read },  // ATU tuner diagnostics (needs ATU_PRESENT) -- NOT a Kenwood keyword
         { "AY", 3+2,0, AY_write, unsupported_cmd },  // ATU program readings, a page at a time -- NOT a Kenwood keyword
         { "TT", 3+1,3, TT_write, TT_read }   // SSB TX test tone 0=mic 1=single 2=two-tone -- NOT a Kenwood keyword
+#ifdef USE_ANALOG_SWR
+        ,{ "BQ", 3+9,3, BQ_write, BQ_read }  // diode SWR detector parameters -- NOT a Kenwood keyword
+#endif
     };
 
 /**
@@ -1310,6 +1324,87 @@ char *PW_read( char* cmd ){
              PowerMeterCorrection_dB(), PowerMeterSWR(now));
     return obuf;
 }
+
+#ifdef USE_ANALOG_SWR
+/**
+ * CAT command BQ - set a diode SWR detector parameter (non-standard Kenwood command)
+ *
+ * `BQ<item><channel><value>;` with item K, I, N or C, channel F (forward) or
+ * R (reflected), and the value in exactly seven characters:
+ *
+ *   K  the pot's ratio k, 0.05 to 1.5           BQKF0.80900;
+ *   I  Is * R_L in mV, 0.001 to 1000            BQIF003.160;
+ *   N  nVt in mV, 10 to 100                     BQNR027.000;
+ *   C  coupling in dB on the current band, 0 to 40    BQCR020.500;
+ *
+ * K, I and N are the same on every band. The change takes effect at once and
+ * is saved to flash. For bench tuning until the automatic calibration exists.
+ *
+ * @param cmd CAT command string
+ * @return Empty string on success, "?;" for an unknown item or channel, or a
+ *         value that does not parse or is out of range
+ */
+char *BQ_write( char* cmd ){
+    int c;
+    switch( cmd[3] ){
+        case 'F': c = 0; break;
+        case 'R': c = 1; break;
+        default: sprintf( obuf, "?;"); return obuf;
+    }
+    char text[8];
+    memcpy( text, &cmd[4], 7 );
+    text[7] = 0;
+    char *end;
+    float32_t v = strtof( text, &end );
+    while( *end == ' ' ) end++;
+    if( end == text || *end != 0 ){
+        sprintf( obuf, "?;");
+        return obuf;
+    }
+    switch( cmd[2] ){
+        case 'K':
+            if( v < 0.05f || v > 1.5f ) break;
+            ED.SWRDiode_k[c] = v;
+            SaveDataToStorage(false);
+            return empty_string_p;
+        case 'I':
+            if( v < 0.001f || v > 1000.0f ) break;
+            ED.SWRDiode_IsRL_V[c] = v / 1000.0f;
+            SaveDataToStorage(false);
+            return empty_string_p;
+        case 'N':
+            if( v < 10.0f || v > 100.0f ) break;
+            ED.SWRDiode_nVt_V[c] = v / 1000.0f;
+            SaveDataToStorage(false);
+            return empty_string_p;
+        case 'C':
+            if( v < 0.0f || v > 40.0f ) break;
+            ED.SWRDiode_Coupling_dB[ED.currentBand[ED.activeVFO]][c] = v;
+            SaveDataToStorage(false);
+            return empty_string_p;
+        default:
+            break;
+    }
+    sprintf( obuf, "?;");
+    return obuf;
+}
+
+/**
+ * CAT command BQ - read the diode SWR detector parameters (non-standard Kenwood command)
+ * @param cmd CAT command string
+ * @return "BQ<band>,<kF>,<IsRL F mV>,<nVt F mV>,<kR>,<IsRL R mV>,<nVt R mV>,<coupling F dB>,
+ *         <coupling R dB>,<flags>;" for the current band, flags in hex (SWRDIODE_CAL_*)
+ */
+char *BQ_read( char* cmd ){
+    int32_t band = ED.currentBand[ED.activeVFO];
+    sprintf( obuf, "BQ%ld,%.4f,%.3f,%.2f,%.4f,%.3f,%.2f,%.2f,%.2f,%02X;", (long)band,
+             ED.SWRDiode_k[0], 1000.0f * ED.SWRDiode_IsRL_V[0], 1000.0f * ED.SWRDiode_nVt_V[0],
+             ED.SWRDiode_k[1], 1000.0f * ED.SWRDiode_IsRL_V[1], 1000.0f * ED.SWRDiode_nVt_V[1],
+             ED.SWRDiode_Coupling_dB[band][0], ED.SWRDiode_Coupling_dB[band][1],
+             ED.SWRDiode_CalFlags[band] );
+    return obuf;
+}
+#endif
 
 /**
  * CAT command XA - force the CW transmit attenuation (non-standard Kenwood command)

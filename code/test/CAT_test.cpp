@@ -3626,3 +3626,101 @@ TEST(CAT, ACWithoutTheTunerAnswersLikeARadioWithNoTuner) {
     EXPECT_STREQ(command_parser(cmd3), "?;");
 }
 #endif
+
+#ifdef USE_ANALOG_SWR
+// BQ - diode SWR detector parameters; and their round trip through storage
+
+class CATDiodeSWRTest : public ::testing::Test {
+protected:
+    float32_t k[2], isrl[2], nvt[2], coupling[NUMBER_OF_BANDS][2];
+    int32_t band;
+    void SetUp() override {
+        InitializeStorage();
+        memcpy(k, ED.SWRDiode_k, sizeof(k));
+        memcpy(isrl, ED.SWRDiode_IsRL_V, sizeof(isrl));
+        memcpy(nvt, ED.SWRDiode_nVt_V, sizeof(nvt));
+        memcpy(coupling, ED.SWRDiode_Coupling_dB, sizeof(coupling));
+        band = ED.currentBand[ED.activeVFO];
+    }
+    void TearDown() override {
+        memcpy(ED.SWRDiode_k, k, sizeof(k));
+        memcpy(ED.SWRDiode_IsRL_V, isrl, sizeof(isrl));
+        memcpy(ED.SWRDiode_nVt_V, nvt, sizeof(nvt));
+        memcpy(ED.SWRDiode_Coupling_dB, coupling, sizeof(coupling));
+        ED.currentBand[ED.activeVFO] = band;
+    }
+};
+
+TEST_F(CATDiodeSWRTest, ReadReportsTheDefaults){
+    ED.currentBand[ED.activeVFO] = BAND_20M;
+    char cmd[] = "BQ;";
+    char expected[96];
+    sprintf(expected, "BQ%d,0.8090,3.160,27.00,0.8090,3.160,27.00,20.00,20.00,00;", BAND_20M);
+    EXPECT_STREQ(command_parser(cmd), expected);
+}
+
+TEST_F(CATDiodeSWRTest, WritesSetEachParameter){
+    ED.currentBand[ED.activeVFO] = BAND_40M;
+    char k[] = "BQKF0.75000;";
+    char i[] = "BQIR004.500;";
+    char n[] = "BQNF028.000;";
+    char c[] = "BQCR021.250;";
+    EXPECT_STREQ(command_parser(k), "");
+    EXPECT_STREQ(command_parser(i), "");
+    EXPECT_STREQ(command_parser(n), "");
+    EXPECT_STREQ(command_parser(c), "");
+    EXPECT_FLOAT_EQ(ED.SWRDiode_k[0], 0.75f);
+    EXPECT_FLOAT_EQ(ED.SWRDiode_IsRL_V[1], 0.0045f);
+    EXPECT_FLOAT_EQ(ED.SWRDiode_nVt_V[0], 0.028f);
+    EXPECT_FLOAT_EQ(ED.SWRDiode_Coupling_dB[BAND_40M][1], 21.25f);
+    EXPECT_FLOAT_EQ(ED.SWRDiode_Coupling_dB[BAND_40M][0], 20.0f) << "the other channel";
+    EXPECT_FLOAT_EQ(ED.SWRDiode_Coupling_dB[BAND_20M][1], 20.0f) << "the coupling is per band";
+}
+
+TEST_F(CATDiodeSWRTest, BadWritesAreRefusedAndChangeNothing){
+    const char *bad[] = {
+        "BQKX0.80000;",   // no such channel
+        "BQZF0.80000;",   // no such item
+        "BQKF2.00000;",   // k out of range
+        "BQKF0.8abcd;",   // not a number
+        "BQNF005.000;",   // nVt out of range
+        "BQCF045.000;",   // coupling out of range
+    };
+    for (const char *b : bad){
+        char cmd[16];
+        strcpy(cmd, b);
+        EXPECT_STREQ(command_parser(cmd), "?;") << b;
+    }
+    EXPECT_FLOAT_EQ(ED.SWRDiode_k[0], k[0]);
+    EXPECT_FLOAT_EQ(ED.SWRDiode_nVt_V[0], nvt[0]);
+}
+
+TEST_F(CATDiodeSWRTest, ParametersSurviveARestart){
+    ED.currentBand[ED.activeVFO] = BAND_15M;
+    char cmd[] = "BQCF019.500;";
+    ASSERT_STREQ(command_parser(cmd), "");      // also saves
+    ED.SWRDiode_k[1] = 0.6f;
+    ED.SWRDiode_CalFlags[BAND_15M] = 0x03;
+    ED.SWRDiode_CalDate[BAND_15M] = 1795000000u;
+    ED.SWRDiode_StdOhms[0] = 25.0f;
+    SaveDataToStorage(false);
+
+    ED.SWRDiode_Coupling_dB[BAND_15M][0] = 20.0f;
+    ED.SWRDiode_k[1] = 0.809f;
+    ED.SWRDiode_CalFlags[BAND_15M] = 0;
+    ED.SWRDiode_CalDate[BAND_15M] = 0;
+    ED.SWRDiode_StdOhms[0] = 25.7f;
+    RestoreDataFromStorage();
+
+    EXPECT_FLOAT_EQ(ED.SWRDiode_Coupling_dB[BAND_15M][0], 19.5f);
+    EXPECT_FLOAT_EQ(ED.SWRDiode_k[1], 0.6f);
+    EXPECT_EQ(ED.SWRDiode_CalFlags[BAND_15M], 0x03);
+    EXPECT_EQ(ED.SWRDiode_CalDate[BAND_15M], 1795000000u);
+    EXPECT_FLOAT_EQ(ED.SWRDiode_StdOhms[0], 25.0f);
+
+    ED.SWRDiode_CalFlags[BAND_15M] = 0;
+    ED.SWRDiode_CalDate[BAND_15M] = 0;
+    ED.SWRDiode_StdOhms[0] = 25.7f;
+    SaveDataToStorage(false);
+}
+#endif // USE_ANALOG_SWR

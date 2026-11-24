@@ -88,6 +88,54 @@ static void RestoreATUFields(JsonDocument &doc){
     }
 }
 
+#ifdef USE_ANALOG_SWR
+/**
+ * PRIVATE: Add the diode-detector SWR bridge's parameters to the configuration document.
+ */
+static void SaveDiodeSWRFields(JsonDocument &doc){
+    for (int c = 0; c < 2; c++){
+        doc["SWRDiode_k"][c] = ED.SWRDiode_k[c];
+        doc["SWRDiode_IsRL_V"][c] = ED.SWRDiode_IsRL_V[c];
+        doc["SWRDiode_nVt_V"][c] = ED.SWRDiode_nVt_V[c];
+        doc["SWRDiode_StdOhms"][c] = ED.SWRDiode_StdOhms[c];
+    }
+    for (int i = 0; i < NUMBER_OF_BANDS; i++){
+        for (int c = 0; c < 2; c++)
+            doc["SWRDiode_Coupling_dB"][i][c] = ED.SWRDiode_Coupling_dB[i][c];
+        doc["SWRDiode_CalFlags"][i] = ED.SWRDiode_CalFlags[i];
+        doc["SWRDiode_CalDate"][i] = ED.SWRDiode_CalDate[i];
+    }
+}
+
+/**
+ * PRIVATE: Read the diode-detector SWR bridge's parameters back. A file saved
+ * before these fields existed, or by a build without USE_ANALOG_SWR, leaves the
+ * defaults.
+ */
+static void RestoreDiodeSWRFields(JsonDocument &doc){
+    for (int c = 0; c < 2; c++){
+        if (doc["SWRDiode_k"].is<JsonArray>())
+            ED.SWRDiode_k[c] = doc["SWRDiode_k"][c] | ED.SWRDiode_k[c];
+        if (doc["SWRDiode_IsRL_V"].is<JsonArray>())
+            ED.SWRDiode_IsRL_V[c] = doc["SWRDiode_IsRL_V"][c] | ED.SWRDiode_IsRL_V[c];
+        if (doc["SWRDiode_nVt_V"].is<JsonArray>())
+            ED.SWRDiode_nVt_V[c] = doc["SWRDiode_nVt_V"][c] | ED.SWRDiode_nVt_V[c];
+        if (doc["SWRDiode_StdOhms"].is<JsonArray>())
+            ED.SWRDiode_StdOhms[c] = doc["SWRDiode_StdOhms"][c] | ED.SWRDiode_StdOhms[c];
+    }
+    for (int i = 0; i < NUMBER_OF_BANDS; i++){
+        if (doc["SWRDiode_Coupling_dB"][i].is<JsonArray>()){
+            for (int c = 0; c < 2; c++)
+                ED.SWRDiode_Coupling_dB[i][c] = doc["SWRDiode_Coupling_dB"][i][c] | ED.SWRDiode_Coupling_dB[i][c];
+        }
+        if (doc["SWRDiode_CalFlags"].is<JsonArray>())
+            ED.SWRDiode_CalFlags[i] = doc["SWRDiode_CalFlags"][i] | ED.SWRDiode_CalFlags[i];
+        if (doc["SWRDiode_CalDate"].is<JsonArray>())
+            ED.SWRDiode_CalDate[i] = doc["SWRDiode_CalDate"][i] | ED.SWRDiode_CalDate[i];
+    }
+}
+#endif
+
 /**
  * Save config_t struct to flash memory as a file using the LittleFS.h
  * file system. This also saves the file to the SD card, if it is present,
@@ -103,6 +151,9 @@ void SaveDataToStorage(bool savetosd){
     doc["audioVolume"] = ED.audioVolume;
     doc["SWR_CouplerTurns"] = ED.SWR_CouplerTurns;
     SaveATUFields(doc);
+#ifdef USE_ANALOG_SWR
+    SaveDiodeSWRFields(doc);
+#endif
     doc["rfGainAllBands_dB"] = ED.rfGainAllBands_dB;
     doc["stepFineTune"] = ED.stepFineTune;
     doc["nrOptionSelect"] = ED.nrOptionSelect;
@@ -321,6 +372,9 @@ void RestoreDataFromStorage(void){
     ED.audioVolume = doc["audioVolume"] | ED.audioVolume;
     ED.SWR_CouplerTurns = doc["SWR_CouplerTurns"] | ED.SWR_CouplerTurns;
     RestoreATUFields(doc);
+#ifdef USE_ANALOG_SWR
+    RestoreDiodeSWRFields(doc);
+#endif
     ED.rfGainAllBands_dB = doc["rfGainAllBands_dB"] | ED.rfGainAllBands_dB;
     ED.stepFineTune = doc["stepFineTune"] | ED.stepFineTune;
     ED.nrOptionSelect = (NoiseReductionType)(doc["nrOptionSelect"] | (int)ED.nrOptionSelect);
@@ -575,6 +629,9 @@ void RestoreDataFromSDCard(void){
     ED.audioVolume = doc["audioVolume"] | ED.audioVolume;
     ED.SWR_CouplerTurns = doc["SWR_CouplerTurns"] | ED.SWR_CouplerTurns;
     RestoreATUFields(doc);
+#ifdef USE_ANALOG_SWR
+    RestoreDiodeSWRFields(doc);
+#endif
     ED.rfGainAllBands_dB = doc["rfGainAllBands_dB"] | ED.rfGainAllBands_dB;
     ED.stepFineTune = doc["stepFineTune"] | ED.stepFineTune;
     ED.nrOptionSelect = (NoiseReductionType)(doc["nrOptionSelect"] | (int)ED.nrOptionSelect);
@@ -1015,6 +1072,24 @@ void PrintEDToSerial(void){
         }
         Serial.println();
     }
+
+#ifdef USE_ANALOG_SWR
+    char dbuf[96];
+    Serial.println("SWR diode detectors (forward / reflected):");
+    sprintf(dbuf, "  k %.4f / %.4f  IsRL %.3f / %.3f mV  nVt %.2f / %.2f mV",
+            ED.SWRDiode_k[0], ED.SWRDiode_k[1],
+            1000.0f * ED.SWRDiode_IsRL_V[0], 1000.0f * ED.SWRDiode_IsRL_V[1],
+            1000.0f * ED.SWRDiode_nVt_V[0], 1000.0f * ED.SWRDiode_nVt_V[1]);
+    Serial.println(dbuf);
+    sprintf(dbuf, "  reflection standards %.1f / %.1f Ohm", ED.SWRDiode_StdOhms[0], ED.SWRDiode_StdOhms[1]);
+    Serial.println(dbuf);
+    Serial.println("  coupling dB, forward/reflected, flags, date (band 0-12):");
+    for (int i = 0; i < NUMBER_OF_BANDS; i++){
+        sprintf(dbuf, "  %d: %.2f/%.2f %02X %lu", i, ED.SWRDiode_Coupling_dB[i][0],
+                ED.SWRDiode_Coupling_dB[i][1], ED.SWRDiode_CalFlags[i], (unsigned long)ED.SWRDiode_CalDate[i]);
+        Serial.println(dbuf);
+    }
+#endif
 
     Serial.println("=== End ED Struct ===");
 }

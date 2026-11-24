@@ -62,6 +62,10 @@ If not, see <https://www.gnu.org/licenses/>.
 #define SWRDIODE_COUPLING_DB    20.0f    // nominal coupler loss, line to termination
 #define SWRDIODE_MAX_GAMMA      0.999f   // |Gamma| is held below this for the SWR
 
+// ED.SWRDiode_CalFlags[band] bits
+#define SWRDIODE_CAL_FWD        0x01     // forward coupling measured on this band (a wattmeter)
+#define SWRDIODE_CAL_REF        0x02     // reflected coupling measured on this band (the standards)
+
 /** One detector channel */
 struct SWRDiodeChannel {
     float32_t k;        // pin volts per hold-capacitor volt (the pot's ratio)
