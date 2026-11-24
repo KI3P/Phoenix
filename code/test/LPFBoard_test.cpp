@@ -1800,3 +1800,113 @@ TEST_F(SWRBridgePowerTest, AD7991_ONLY(SWRStaysFiniteWhenReflectedExceedsForward
     EXPECT_TRUE(std::isfinite(ReadSWR()));
     EXPECT_GT(ReadSWR(), 100.0f);
 }
+
+#ifdef USE_ANALOG_SWR
+// ================== ANALOG (DIODE DETECTOR) FRONT END ==================
+// Forward detector on pin 26, reflected on pin 27, read by the Teensy's own ADC
+// at 12 bits: 3300 mV is 4096 counts.
+
+// Defined in LPFBoard.cpp, declared in no header
+float32_t ReadADCFwdRaw(void);
+float32_t ReadADCRefRaw(void);
+
+class AnalogBridgeTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        ResetAnalogRead();
+        ASSERT_EQ(InitSWRControl(), ESUCCESS);
+        ClearSWRBridgeStats();
+        PowerMeterReset();
+    }
+    void TearDown() override {
+        ResetAnalogRead();
+    }
+    void Pins(int fwdCounts, int refCounts){
+        SetAnalogReadValue(26, fwdCounts);
+        SetAnalogReadValue(27, refCounts);
+    }
+};
+
+TEST_F(AnalogBridgeTest, InitSelectsTwelveBitsWithAveraging){
+    EXPECT_EQ(GetAnalogReadResolution(), 12u);
+    EXPECT_EQ(GetAnalogReadAveraging(), 16u);
+    EXPECT_FALSE(bit_results.V12_LPF_AD7991_present);
+}
+
+TEST_F(AnalogBridgeTest, SampleReadsBothPinsInMillivolts){
+    Pins(2048, 1024);                  // 1650 mV and 825 mV
+    SampleSWRBridge();
+    SampleSWRBridge();
+    SWRBridgeStats st;
+    GetSWRBridgeStats(&st);
+    EXPECT_EQ(st.n, 2u);
+    EXPECT_EQ(st.rejected, 0u);
+    EXPECT_NEAR(st.fwdMean_mV, 1650.0f, 0.01f);
+    EXPECT_NEAR(st.refMean_mV, 825.0f, 0.01f);
+    EXPECT_NEAR(st.fwdSD_mV, 0.0f, 0.01f);
+    EXPECT_EQ(GetAnalogReadCount(26), 2u);
+    EXPECT_EQ(GetAnalogReadCount(27), 2u);
+}
+
+TEST_F(AnalogBridgeTest, TransmitReadingsFeedTheStatisticsAndTheRawAverage){
+    Pins(1000, 200);
+    for (int i = 0; i < 200; i++){
+        PerformSWRBridgeReading();
+        AddMillisTime(11);
+    }
+    SWRBridgeStats st;
+    GetSWRBridgeStats(&st);
+    EXPECT_EQ(st.n, 200u);
+    EXPECT_NEAR(st.fwdMean_mV, 1000.0f * 3300.0f / 4096.0f, 0.01f);
+    EXPECT_NEAR(st.refMean_mV, 200.0f * 3300.0f / 4096.0f, 0.01f);
+    // The 0.1/0.9 running average of the counts has settled
+    EXPECT_NEAR(ReadADCFwdRaw(), 1000.0f, 0.1f);
+    EXPECT_NEAR(ReadADCRefRaw(), 200.0f, 0.1f);
+    EXPECT_GT(ReadForwardPower(), 0.0f);
+    EXPECT_GT(ReadSWR(), 1.0f);
+}
+
+TEST_F(AnalogBridgeTest, FullScaleReadingsAreCountedAsClipped){
+    Pins(4095, 100);
+    SampleSWRBridge();
+    Pins(4094, 4095);
+    SampleSWRBridge();
+    Pins(4000, 100);
+    PerformSWRBridgeReading();
+    EXPECT_EQ(GetSWRBridgeClipped(), 2u);
+    SWRBridgeStats st;
+    GetSWRBridgeStats(&st);
+    EXPECT_EQ(st.n, 3u) << "a clipped reading is still a reading";
+    ClearSWRBridgeStats();
+    EXPECT_EQ(GetSWRBridgeClipped(), 0u);
+}
+
+TEST_F(AnalogBridgeTest, ZeroIsLearnedFromQuietPinsOnly){
+    float32_t f, r;
+    EXPECT_FALSE(GetSWRBridgeZero(&f, &r)) << "no zero before the first reading";
+
+    Pins(25, 50);                      // 20.1 mV, 40.3 mV
+    SampleSWRBridgeZero();
+    ASSERT_TRUE(GetSWRBridgeZero(&f, &r));
+    EXPECT_NEAR(f, 25.0f * 3300.0f / 4096.0f, 0.01f);
+    EXPECT_NEAR(r, 50.0f * 3300.0f / 4096.0f, 0.01f);
+
+    // RF on a pin: left out
+    Pins(25, 500);
+    SampleSWRBridgeZero();
+    GetSWRBridgeZero(&f, &r);
+    EXPECT_NEAR(r, 50.0f * 3300.0f / 4096.0f, 0.01f);
+
+    // A new offset is followed slowly
+    Pins(0, 0);
+    for (int i = 0; i < 200; i++) SampleSWRBridgeZero();
+    GetSWRBridgeZero(&f, &r);
+    EXPECT_NEAR(f, 0.0f, 0.01f);
+    EXPECT_NEAR(r, 0.0f, 0.01f);
+
+    // The zero does not touch the bridge statistics
+    SWRBridgeStats st;
+    GetSWRBridgeStats(&st);
+    EXPECT_EQ(st.n, 0u);
+}
+#endif // USE_ANALOG_SWR

@@ -185,6 +185,29 @@ void SampleSWRBridge(void);
  */
 void GetSWRBridgeStats(SWRBridgeStats *stats);
 
+#ifdef USE_ANALOG_SWR
+/**
+ * @brief Read both diode-detector pins once while receiving, to learn their
+ *        voltage with no RF (the ADC's offset)
+ * @note DSP.cpp calls this every 100 ms in the receive states. A reading above
+ *       100 mV on either pin carries RF and is left out. The zero is a running
+ *       average; it does not touch the bridge statistics.
+ */
+void SampleSWRBridgeZero(void);
+
+/**
+ * @brief The detector pins' voltage with no RF, in mV
+ * @return false until SampleSWRBridgeZero() has accepted a reading
+ */
+bool GetSWRBridgeZero(float32_t *fwd_mV, float32_t *ref_mV);
+
+/**
+ * @brief Number of readings since the last ClearSWRBridgeStats() in which either
+ *        pin was at the ADC's full scale (3.3 V), so the voltage may be higher
+ */
+uint32_t GetSWRBridgeClipped(void);
+#endif
+
 /**
  * @brief Initialize the SWR measurement hardware (AD7991 ADC)
  * @return ESUCCESS on success, ENOI2C if I2C communication fails
