@@ -59,6 +59,9 @@ If not, see <https://www.gnu.org/licenses/>.
 #define ATU_TUNE_TIMEOUT_MS     20000   // whole program (a search is at most 120 readings)
 #define ATU_MIN_FWD_W           0.1f    // below this the reading is not valid
 #define ATU_DEFAULT_TUNE_POWER_W 2.0f
+#ifdef USE_ANALOG_SWR
+#define ATU_DIODE_MIN_TUNE_POWER_W 10.0f // the diode detectors need this much to see a small reflection
+#endif
 
 #define ATU_MAX_READINGS        128     // readings kept in the record
 

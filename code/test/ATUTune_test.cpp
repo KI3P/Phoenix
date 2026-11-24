@@ -13,6 +13,9 @@
 #include "SWRTestMode.h"
 #include "Adafruit_I2CDevice.h"
 #include "atu_plant/ATUModel.h"
+#ifdef USE_ANALOG_SWR
+#include "../src/PhoenixSketch/SWRDiode.h"
+#endif
 
 extern char *command_parser(char *command);
 void AddMillisTime(uint64_t delta_ms);
@@ -22,9 +25,15 @@ namespace {
 
 // ------------------------------------------------------------- simulated plant
 
+#ifdef USE_ANALOG_SWR
+const float PLANT_FWD_DBM = 40.0f;   // 10 W: the diode bridge tunes at ATU_DIODE_MIN_TUNE_POWER_W
+#else
+const float PLANT_FWD_DBM = 33.0f;   // 2 W
+#endif
+
 ATUModelCache plantCache;
 atu_cf plantLoad = {50.0f, 0.0f};
-float plantFwd_dBm = 33.0f;     // 2 W on the line while the carrier is on
+float plantFwd_dBm = PLANT_FWD_DBM;  // on the line while the carrier is on
 bool plantNoRF = false;         // the PA puts out nothing
 
 int32_t Band(void){ return ED.currentBand[ED.activeVFO]; }
@@ -68,6 +77,44 @@ uint16_t PlantADC(uint8_t channel){
     return (uint16_t)lroundf(mV);
 }
 
+#ifdef USE_ANALOG_SWR
+bool plantLeaky = false;        // add bridgeLeak to the reflection (ATUTuneAlgoTest)
+float LeakyPlantGamma(void);    // below, with bridgeLeak
+
+/**
+ * The diode bridge: the Teensy pin counts for the line powers, through the
+ * diode model with the radio's own parameters (SWRDiode.h). Key-up: 2 counts,
+ * 1.6 mV, on both pins.
+ */
+int PlantPin(uint8_t pin){
+    const float zero_mV = 2.0f * 3300.0f / 4096.0f;
+    float mV = zero_mV;
+    if (Keyed() && !plantNoRF){
+        int32_t b = Band();
+        float cF = ED.SWRDiode_Coupling_dB[b][0], cR = ED.SWRDiode_Coupling_dB[b][1];
+        float vpF = SWRDiodeVpFromPower(powf(10.0f, (plantFwd_dBm - 30.0f) / 10.0f), cF);
+        int c = (pin == 26) ? 0 : 1;
+        struct SWRDiodeChannel ch = {ED.SWRDiode_k[c], ED.SWRDiode_IsRL_V[c], ED.SWRDiode_nVt_V[c]};
+        float vp = vpF;
+        if (c == 1){
+            float g = plantLeaky ? LeakyPlantGamma() : PlantGamma();
+            vp = g * vpF * powf(10.0f, (cF - cR) / 20.0f);
+        }
+        mV = SWRDiodePinFromVp(vp, zero_mV, &ch);
+    }
+    return (int)lroundf(fminf(fmaxf(mV * 4096.0f / 3300.0f, 0.0f), 4095.0f));
+}
+#endif
+
+/// Make the bridge usable on a band, or not, so the tuner runs or refuses with NO CAL
+void SetBridgeCalibrated(int32_t band, bool calibrated){
+#ifdef USE_ANALOG_SWR
+    ED.SWRDiode_Coupling_dB[band][1] = calibrated ? 20.0f : 0.0f;
+#else
+    ED.SWR_CalLevel[band] = calibrated ? 1 : 0;
+#endif
+}
+
 std::string Cat(const char *cmd){
     char buf[64];
     strncpy(buf, cmd, sizeof(buf) - 1);
@@ -90,21 +137,32 @@ protected:
         savedBand = ED.currentBand[ED.activeVFO];
         ED.currentBand[ED.activeVFO] = BAND_20M;
         savedCal = ED.SWR_CalLevel[BAND_20M];
-        ED.SWR_CalLevel[BAND_20M] = 1;
+        SetBridgeCalibrated(BAND_20M, true);
         InitializeRFHardware();
         ModeSm_start(&modeSM);                  // SSB_RECEIVE
         UpdateRFHardwareState();
         ResetATUBoard();
         ATUModelPrepare(&plantCache, &ATUModelDefaultParams, 14.2e6);
         plantLoad = {50.0f, 0.0f};
-        plantFwd_dBm = 33.0f;
+        plantFwd_dBm = PLANT_FWD_DBM;
         plantNoRF = false;
         relayChangedWhileKeyed = false;
+#ifdef USE_ANALOG_SWR
+        // The diode bridge on Teensy pins 26/27, and the zero the radio learns
+        // while receiving
+        plantLeaky = false;
+        SetAnalogReadProvider(PlantPin);
+        for (int i = 0; i < 20; i++) SampleSWRBridgeZero();
+#endif
     }
 
     void TearDown() override {
         if (ATUTuneActive()) ATUTuneAbort();
         Adafruit_I2CDevice::setMockADCProvider(nullptr);
+#ifdef USE_ANALOG_SWR
+        SetAnalogReadProvider(nullptr);
+        SetBridgeCalibrated(BAND_20M, true);
+#endif
         ED.SWR_CalLevel[BAND_20M] = savedCal;
         ED.currentBand[ED.activeVFO] = savedBand;
         ResetATUBoard();
@@ -147,7 +205,7 @@ protected:
     }
 };
 
-TEST_F(ATUTuneTest, AD7991_ONLY(ReadProgramReadsBypassThenTheOperatorSetting)) {
+TEST_F(ATUTuneTest, ReadProgramReadsBypassThenTheOperatorSetting) {
     plantLoad = {100.0f, 0.0f};                 // |Gamma| = 1/3 straight through
     const uint32_t op = ATU_PACK(1, 0, 0, 0x02, 0x10);
     SetATUPacked(op);
@@ -164,13 +222,13 @@ TEST_F(ATUTuneTest, AD7991_ONLY(ReadProgramReadsBypassThenTheOperatorSetting)) {
         EXPECT_EQ(r->setting[3 + i], op);
         EXPECT_NEAR(r->gamma[3 + i], expectOp, 0.01f);
     }
-    EXPECT_NEAR(r->fwd_W, 2.0f, 0.05f);
+    EXPECT_NEAR(r->fwd_W, powf(10.0f, (PLANT_FWD_DBM - 30.0f) / 10.0f), 0.025f * powf(10.0f, (PLANT_FWD_DBM - 30.0f) / 10.0f));
     EXPECT_EQ(r->finalSetting, op);             // the operator's setting is left in place
     EXPECT_EQ(GetATURegisterState(), op);
     ExpectBackInReceive();
 }
 
-TEST_F(ATUTuneTest, AD7991_ONLY(ReturnsToCWReceiveWhenStartedThere)) {
+TEST_F(ATUTuneTest, ReturnsToCWReceiveWhenStartedThere) {
     ModeSm_dispatch_event(&modeSM, ModeSm_EventId_TO_CW_MODE);
     ASSERT_EQ(modeSM.state_id, ModeSm_StateId_CW_RECEIVE);
     ASSERT_EQ(ATUTuneStart(ATU_PROG_READ), ATU_OK);
@@ -181,9 +239,9 @@ TEST_F(ATUTuneTest, AD7991_ONLY(ReturnsToCWReceiveWhenStartedThere)) {
 
 TEST_F(ATUTuneTest, RefusesWhenItCannotRunSafely) {
     // Bridge not calibrated on this band
-    ED.SWR_CalLevel[BAND_20M] = 0;
+    SetBridgeCalibrated(BAND_20M, false);
     EXPECT_EQ(ATUTuneStart(ATU_PROG_READ), ATU_REFUSED_UNCALIBRATED);
-    ED.SWR_CalLevel[BAND_20M] = 1;
+    SetBridgeCalibrated(BAND_20M, true);
     // Transmit not allowed on this band
     int32_t nonHam = -1;
     for (int32_t b = 0; b < NUMBER_OF_BANDS; b++)
@@ -252,7 +310,7 @@ TEST_F(ATUTuneTest, BridgeAndPowerCalibrationAreLockedOutWhileRunning) {
     EXPECT_EQ(Cat("BR0;"), "");
 }
 
-TEST_F(ATUTuneTest, AD7991_ONLY(CatStartsReportsAndStops)) {
+TEST_F(ATUTuneTest, CatStartsReportsAndStops) {
     plantLoad = {25.0f, 0.0f};
     EXPECT_EQ(Cat("AX2;"), "");
     EXPECT_TRUE(ATUTuneActive());
@@ -274,7 +332,7 @@ TEST_F(ATUTuneTest, AD7991_ONLY(CatStartsReportsAndStops)) {
     ExpectBackInReceive();
 
     // Refusals come back as AX<code>
-    ED.SWR_CalLevel[BAND_20M] = 0;
+    SetBridgeCalibrated(BAND_20M, false);
     EXPECT_EQ(Cat("AX2;"), "AX5;");
 }
 
@@ -315,8 +373,8 @@ float TrueGammaOf(uint32_t s){
                                  ATU_PACKED_L(s), ATU_PACKED_C(s), plantLoad));
 }
 
-uint16_t LeakyPlantADC(uint8_t channel){
-    if (!Keyed() || channel == 0) return PlantADC(channel);
+/// |Gamma| at the bridge for the relays now set, plus the bridge's leak
+float LeakyPlantGamma(void){
     uint32_t s = GetATURegisterState();
     atu_cf g;
     if (!ATU_PACKED_NET(s)){
@@ -329,7 +387,12 @@ uint16_t LeakyPlantADC(uint8_t channel){
     }
     g.re += bridgeLeak.re;
     g.im += bridgeLeak.im;
-    float mag = fmaxf(ATUCAbs(g), 1e-4f);
+    return ATUCAbs(g);
+}
+
+uint16_t LeakyPlantADC(uint8_t channel){
+    if (!Keyed() || channel == 0) return PlantADC(channel);
+    float mag = fmaxf(LeakyPlantGamma(), 1e-4f);
     float mV = Volts_mV(plantFwd_dBm + 20.0f * log10f(mag), false);
     return (uint16_t)lroundf(fminf(fmaxf(mV, 0.0f), 4095.0f));
 }
@@ -346,6 +409,9 @@ protected:
         for (int b = 0; b < NUMBER_OF_BANDS; b++){ savedCal[b] = ED.SWR_CalLevel[b]; ED.SWR_CalLevel[b] = 1; }
         Adafruit_I2CDevice::setMockADCProvider(LeakyPlantADC);
         bridgeLeak = {0.0f, 0.0f};
+#ifdef USE_ANALOG_SWR
+        plantLeaky = true;
+#endif
     }
     void TearDown() override {
         for (int b = 0; b < NUMBER_OF_BANDS; b++) ED.SWR_CalLevel[b] = savedCal[b];
@@ -539,7 +605,7 @@ TEST_F(ATUMemoryTest, StatusTableRowsSayWhatIsStored) {
     EXPECT_STREQ(row, "20M    --");
 }
 
-TEST_F(ATUMemoryTest, AD7991_ONLY(ARetuneSearchesAfreshAndStoresAgain)) {
+TEST_F(ATUMemoryTest, ARetuneSearchesAfreshAndStoresAgain) {
     MakePlant(0.05, 7);
     SetFrequency("FA00007100000;");
     plantLoad = {120.0f, -60.0f};
@@ -567,7 +633,7 @@ TEST_F(ATUMemoryTest, AD7991_ONLY(ARetuneSearchesAfreshAndStoresAgain)) {
     ExpectBackInReceive();
 }
 
-TEST_F(ATUMemoryTest, AD7991_ONLY(TuneOnOneAntennaLeavesTheOtherAntennasAlone)) {
+TEST_F(ATUMemoryTest, TuneOnOneAntennaLeavesTheOtherAntennasAlone) {
     MakePlant(0.05, 8);
     SetFrequency("FA00014200000;");
     const uint32_t onAnt0 = ATU_PACK(1, 0, 0, 0x21, 0x05);
@@ -674,7 +740,7 @@ uint32_t BestReading(const ATUTuneRecord *r){
 
 }  // namespace
 
-TEST_F(ATUTuneAlgoTest, AD7991_ONLY(NearMatchStaysBypassed)) {
+TEST_F(ATUTuneAlgoTest, NearMatchStaysBypassed) {
     MakePlant(0.05, 1);
     SetFrequency("FA00014200000;");
     plantLoad = {55.0f, 8.0f};                  // SWR 1.2
@@ -688,7 +754,7 @@ TEST_F(ATUTuneAlgoTest, AD7991_ONLY(NearMatchStaysBypassed)) {
     ExpectBackInReceive();
 }
 
-TEST_F(ATUTuneAlgoTest, AD7991_ONLY(OpenOrShortIsReportedAsAnAntennaFault)) {
+TEST_F(ATUTuneAlgoTest, OpenOrShortIsReportedAsAnAntennaFault) {
     MakePlant(0.05, 2);
     SetFrequency("FA00007100000;");
     plantLoad = {0.05f, 0.0f};                  // a short
@@ -701,7 +767,7 @@ TEST_F(ATUTuneAlgoTest, AD7991_ONLY(OpenOrShortIsReportedAsAnAntennaFault)) {
     ExpectBackInReceive();
 }
 
-TEST_F(ATUTuneAlgoTest, AD7991_ONLY(SearchesWithoutRepeatsAndEndsOnTheBestReading)) {
+TEST_F(ATUTuneAlgoTest, SearchesWithoutRepeatsAndEndsOnTheBestReading) {
     MakePlant(0.12, 3);
     SetFrequency("FA00007100000;");
     plantLoad = {200.0f, -100.0f};
@@ -717,7 +783,7 @@ TEST_F(ATUTuneAlgoTest, AD7991_ONLY(SearchesWithoutRepeatsAndEndsOnTheBestReadin
     ExpectBackInReceive();
 }
 
-TEST_F(ATUTuneAlgoTest, AD7991_ONLY(NoMatchKeepsTheBestSettingAndSaysSo)) {
+TEST_F(ATUTuneAlgoTest, NoMatchKeepsTheBestSettingAndSaysSo) {
     // A load this network can't bring below SWR 1.7 on 160 m, that still reads
     // well below a total reflection at bypass (so it isn't an antenna fault)
     MakePlant(0.05, 4);
@@ -758,7 +824,7 @@ void PressButton(int32_t button){
 }
 }  // namespace
 
-TEST_F(ATUTuneAlgoTest, AD7991_ONLY(Button16StartsARetuneAndStoresIt)) {
+TEST_F(ATUTuneAlgoTest, Button16StartsARetuneAndStoresIt) {
     MakePlant(0.05, 9);
     SetFrequency("FA00007100000;");
     plantLoad = {200.0f, 0.0f};
@@ -797,7 +863,7 @@ TEST_F(ATUTuneAlgoTest, Button16AgainStopsTheTune) {
 
 TEST_F(ATUTuneAlgoTest, Button16IsRefusedWhenTheTunerCannotRun) {
     SetFrequency("FA00014200000;");
-    ED.SWR_CalLevel[BAND_20M] = 0;              // bridge not calibrated on 20 m
+    SetBridgeCalibrated(BAND_20M, false);              // bridge not calibrated on 20 m
     const uint32_t op = ATU_PACK(1, 0, 0, 3, 3);
     SetATUPacked(op);
     PressButton(ATU_TUNE_BUTTON);
@@ -816,7 +882,7 @@ TEST(ATUBoardNominal, SumsTheDesignValues) {
     EXPECT_FLOAT_EQ(ATUNominalCapacitance_pF(0x05), 10.0f + 47.0f);
 }
 
-TEST_F(ATUTuneAlgoTest, AD7991_ONLY(StatusTextShowsTheSettingAndTheTuner)) {
+TEST_F(ATUTuneAlgoTest, StatusTextShowsTheSettingAndTheTuner) {
     char l1[16], l2[16];
     SetFrequency("FA00014200000;");
     AddMillisTime(ATU_STATUS_HOLD_MS + 1);      // nothing recent from earlier tests
@@ -833,7 +899,7 @@ TEST_F(ATUTuneAlgoTest, AD7991_ONLY(StatusTextShowsTheSettingAndTheTuner)) {
     EXPECT_STREQ(l1, "CL 17.2uH");
     EXPECT_STREQ(l2, "   3869pF");
     // A refusal shows its reason for a while, then the setting again
-    ED.SWR_CalLevel[BAND_20M] = 0;
+    SetBridgeCalibrated(BAND_20M, false);
     ASSERT_EQ(ATUTuneStart(ATU_PROG_TUNE), ATU_REFUSED_UNCALIBRATED);
     EXPECT_EQ(ATUStatusText(l1, l2, sizeof(l1)), ATU_TEXT_ALERT);
     EXPECT_STREQ(l1, "TUNE");
@@ -841,7 +907,7 @@ TEST_F(ATUTuneAlgoTest, AD7991_ONLY(StatusTextShowsTheSettingAndTheTuner)) {
     AddMillisTime(ATU_STATUS_HOLD_MS + 1);
     EXPECT_EQ(ATUStatusText(l1, l2, sizeof(l1)), ATU_TEXT_NORMAL);
     EXPECT_STREQ(l1, "CL 17.2uH");
-    ED.SWR_CalLevel[BAND_20M] = 1;
+    SetBridgeCalibrated(BAND_20M, true);
     // While tuning: the readings so far
     MakePlant(0.05, 11);
     plantLoad = {200.0f, 0.0f};
@@ -892,10 +958,10 @@ TEST_F(ATUTuneAlgoTest, CatACStartsStopsAndBypassesTheTuner) {
     ASSERT_TRUE(Run());
     // Refused tune and malformed commands; a refused tune doesn't enable
     EXPECT_EQ(Cat("AC000;"), "");
-    ED.SWR_CalLevel[BAND_20M] = 0;
+    SetBridgeCalibrated(BAND_20M, false);
     EXPECT_EQ(Cat("AC011;"), "?;");
     EXPECT_FALSE(ED.ATU_Enabled[0]);
-    ED.SWR_CalLevel[BAND_20M] = 1;
+    SetBridgeCalibrated(BAND_20M, true);
     EXPECT_EQ(Cat("AC200;"), "?;");
     EXPECT_EQ(Cat("AC0x0;"), "?;");
     // Not while transmitting
@@ -908,7 +974,7 @@ TEST_F(ATUTuneAlgoTest, CatACStartsStopsAndBypassesTheTuner) {
     ATUMemoryForget(BAND_20M, 0);
 }
 
-TEST_F(ATUTuneAlgoTest, AD7991_ONLY(OnTheBalunOutputEveryReadingKeepsIt)) {
+TEST_F(ATUTuneAlgoTest, OnTheBalunOutputEveryReadingKeepsIt) {
     MakePlant(0.05, 13);
     SetFrequency("FA00007100000;");
     ED.antennaSelection[BAND_40M] = 0;
@@ -936,7 +1002,7 @@ TEST_F(ATUTuneAlgoTest, AD7991_ONLY(OnTheBalunOutputEveryReadingKeepsIt)) {
     ExpectBackInReceive();
 }
 
-TEST_F(ATUTuneAlgoTest, AD7991_ONLY(AbortMidSearchUnkeysAndRestoresTheOperatorSetting)) {
+TEST_F(ATUTuneAlgoTest, AbortMidSearchUnkeysAndRestoresTheOperatorSetting) {
     MakePlant(0.05, 5);
     SetFrequency("FA00014200000;");
     plantLoad = {25.0f, 60.0f};
@@ -956,7 +1022,7 @@ TEST_F(ATUTuneAlgoTest, AD7991_ONLY(AbortMidSearchUnkeysAndRestoresTheOperatorSe
     ExpectBackInReceive();
 }
 
-TEST_F(ATUTuneAlgoTest, AD7991_ONLY(CatAYPagesThroughTheReadings)) {
+TEST_F(ATUTuneAlgoTest, CatAYPagesThroughTheReadings) {
     MakePlant(0.05, 6);
     SetFrequency("FA00007100000;");
     plantLoad = {12.5f, 0.0f};
@@ -986,7 +1052,7 @@ TEST_F(ATUTuneAlgoTest, AD7991_ONLY(CatAYPagesThroughTheReadings)) {
     EXPECT_EQ(Cat("AYx1;"), "?;");
 }
 
-TEST_F(ATUTuneAlgoTest, AD7991_ONLY(TunesOtherBuildsCloseToTheirBestOnEveryBand)) {
+TEST_F(ATUTuneAlgoTest, TunesOtherBuildsCloseToTheirBestOnEveryBand) {
     // Each build's coils and capacitors differ from the reference board; the
     // tuner doesn't know the board at all. "Shortfall" is how far the tuned SWR
     // is above the better of the best the build allows and SRCH_GOOD_SWR (1.2),
@@ -1164,3 +1230,35 @@ TEST_F(ATUTuneAlgoTest, DocFigureData) {
     fprintf(js, "]\n");
     fclose(js);
 }
+
+#ifdef USE_ANALOG_SWR
+// ================================================================ diode bridge
+
+TEST_F(ATUTuneTest, DiodeBridgeTunesAtTenWattsAtLeast){
+    float saved = ED.ATU_TunePower_W;
+    ED.ATU_TunePower_W = 2.0f;                  // a setting from before the diode bridge
+    EXPECT_FLOAT_EQ(ATUTunePower_W(), ATU_DIODE_MIN_TUNE_POWER_W);
+    bool pa;
+    EXPECT_FLOAT_EQ(ATUTuneAttenuation_dB(), CalculateCWAttenuation(ATU_DIODE_MIN_TUNE_POWER_W, &pa));
+    SetATUTunePower_W(3.0f);
+    EXPECT_FLOAT_EQ(ED.ATU_TunePower_W, ATU_DIODE_MIN_TUNE_POWER_W);
+    ED.ATU_TunePower_W = saved;
+}
+
+TEST_F(ATUTuneTest, DiodeBridgeReadsANearMatchAsSmall){
+    // 52 Ohm: |Gamma| 0.02, in the detectors' dead zone at 10 W
+    plantLoad = {52.0f, 0.0f};
+    ASSERT_EQ(ATUTuneStart(ATU_PROG_READ), ATU_OK);
+    ASSERT_TRUE(Run());
+    const ATUTuneRecord *r = ATUTuneLastRecord();
+    ASSERT_EQ(r->code, ATU_OK);
+    ASSERT_GE(r->n, 1u);
+    EXPECT_EQ(r->setting[0], ATU_PACKED_BYPASS);
+    EXPECT_LT(r->gamma[0], 0.05f) << "SWR below 1.1";
+    // 100 Ohm: |Gamma| 1/3, well clear of it
+    plantLoad = {100.0f, 0.0f};
+    ASSERT_EQ(ATUTuneStart(ATU_PROG_READ), ATU_OK);
+    ASSERT_TRUE(Run());
+    EXPECT_NEAR(ATUTuneLastRecord()->gamma[0], 1.0f / 3.0f, 0.01f);
+}
+#endif

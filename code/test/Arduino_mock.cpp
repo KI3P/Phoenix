@@ -264,12 +264,15 @@ static int analog_value[NUMPINS];
 static uint32_t analog_count[NUMPINS];
 static unsigned int analog_resolution = 10;
 static unsigned int analog_averaging = 4;
+static int (*analog_provider)(uint8_t pin) = nullptr;
 
 int analogRead(uint8_t pin){
     if (pin >= NUMPINS) return 0;
     analog_count[pin]++;
+    if (analog_provider) return analog_provider(pin);
     return analog_value[pin];
 }
+void SetAnalogReadProvider(int (*provider)(uint8_t pin)){ analog_provider = provider; }
 void analogReadResolution(unsigned int bits){ analog_resolution = bits; }
 void analogReadAveraging(unsigned int num){ analog_averaging = num; }
 void SetAnalogReadValue(uint8_t pin, int value){
@@ -284,6 +287,7 @@ void ResetAnalogRead(void){
     for (int i = 0; i < NUMPINS; i++){ analog_value[i] = 0; analog_count[i] = 0; }
     analog_resolution = 10;
     analog_averaging = 4;
+    analog_provider = nullptr;
 }
 
 // Interrupt function mocks

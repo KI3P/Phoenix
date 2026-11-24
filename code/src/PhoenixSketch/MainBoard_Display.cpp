@@ -97,7 +97,11 @@ void DrawATUStatusTable(void){
     tft.setFontScale((enum RA8875tsize)0);
     tft.setTextColor(ATUAntennaEnabled(ant) ? RA8875_GREEN : RA8875_YELLOW);
     snprintf(buf, sizeof(buf), "ATU %s on this antenna. Tune power %.1f W. HOME to return.",
+#ifdef USE_ANALOG_SWR
+             ATUAntennaEnabled(ant) ? "enabled" : "bypassed", (double)ATUTunePower_W());
+#else
              ATUAntennaEnabled(ant) ? "enabled" : "bypassed", (double)ED.ATU_TunePower_W);
+#endif
     tft.setCursor(10, 42);
     tft.print(buf);
 

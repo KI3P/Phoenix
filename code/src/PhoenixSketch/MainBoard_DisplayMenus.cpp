@@ -779,7 +779,11 @@ void ATUMenuToggleOutput(void){
 VariableParameter atuTunePower = {
     .variable = &ED.ATU_TunePower_W,
     .type = TYPE_F32,
+#ifdef USE_ANALOG_SWR
+    .limits = {.f32 = {.min = ATU_DIODE_MIN_TUNE_POWER_W, .max = 10.0f, .step = 0.5f}}
+#else
     .limits = {.f32 = {.min = 0.5f, .max = 10.0f, .step = 0.5f}}
+#endif
 };
 
 struct SecondaryMenuOption ATUOptions[ATU_MENU_ITEMS] = {

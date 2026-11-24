@@ -30,7 +30,10 @@ void SetAnalogReadValue(uint8_t pin, int value);   // value returned by analogRe
 unsigned int GetAnalogReadResolution(void);
 unsigned int GetAnalogReadAveraging(void);
 uint32_t GetAnalogReadCount(uint8_t pin);           // calls of analogRead(pin) so far
-void ResetAnalogRead(void);                         // all pins 0, counts 0, 10 bits, averaging 4
+void ResetAnalogRead(void);                         // all pins 0, counts 0, 10 bits, averaging 4, no provider
+// When set, analogRead(pin) returns provider(pin) instead of the stored value
+// (a simulated circuit that answers from the state the firmware has set)
+void SetAnalogReadProvider(int (*provider)(uint8_t pin));
 
 // Interrupt functions
 typedef void (*voidFuncPtr)(void);
