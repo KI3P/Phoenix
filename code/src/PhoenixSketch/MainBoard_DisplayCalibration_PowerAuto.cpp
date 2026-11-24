@@ -100,8 +100,18 @@ static bool Measuring(void){
 static const char *StandardName(void){
     switch (autoCal.stage){
         case AUTO_STAGE_LOAD:  return autoCal.level > 1 ? "wattmeter + 50 Ohm load" : "50 Ohm load";
+#ifdef USE_ANALOG_SWR
+        default:{
+            // The diode bridge's standards: a resistor below 50 Ohm, then one above
+            static char name[24];
+            snprintf(name, sizeof(name), "%.1f Ohm load",
+                     ED.SWRDiode_StdOhms[autoCal.stage == AUTO_STAGE_OPEN ? 0 : 1]);
+            return name;
+        }
+#else
         case AUTO_STAGE_OPEN:  return "open";
         default:               return "short";
+#endif
     }
 }
 
@@ -200,8 +210,14 @@ static void DrawAutoTablePane(void){
     StartPane(p);
     // Columns (characters of 8 px): band 0, status 6, o_f 17, s_f 23, o_r 29,
     // s_r 35, Psat 41, k 47, shape 53, S50 58
+#ifdef USE_ANALOG_SWR
+    // Diode bridge: C_f 17, C_r 23, leak 29, scale 35 in place of the four lines
+    sprintf(buff, "%-5s %-10s %5s %5s %5s %5s %5s %5s %4s %4s",
+            "Band", "Status", "C_f", "C_r", "leak", "scale", "Psat", "k", "shp", "S50");
+#else
     sprintf(buff, "%-5s %-10s %5s %5s %5s %5s %5s %5s %4s %4s",
             "Band", "Status", "o_f", "s_f", "o_r", "s_r", "Psat", "k", "shp", "S50");
+#endif
     PrintAt(p->x0, p->y0, buff, RA8875_CYAN);
     int16_t y = p->y0 + 22;
     for (int32_t band = BAND_160M; band <= BAND_6M; band++){
@@ -227,6 +243,16 @@ static void DrawAutoTablePane(void){
         }
         sprintf(buff, "%-5s %-10s", bands[band].name, status);
         PrintAt(p->x0, y, buff, color);
+#ifdef USE_ANALOG_SWR
+        if (r->hasForward){
+            sprintf(buff, "%5.2f", r->couplingF_dB);
+            PrintAt(p->x0 + 136, y, buff);
+        }
+        if (r->hasReflected){
+            sprintf(buff, "%5.2f %5.3f %5.3f", r->couplingR_dB, r->leak, r->reflScale);
+            PrintAt(p->x0 + 184, y, buff);
+        }
+#else
         if (r->hasForward){
             sprintf(buff, "%5.2f %5.2f", r->b_f + SWRCAL_OFFSET_CONSTANT_DB, r->m_f - SWRCAL_NOMINAL_SLOPE_MV_PER_DB);
             PrintAt(p->x0 + 136, y, buff);
@@ -235,6 +261,7 @@ static void DrawAutoTablePane(void){
             sprintf(buff, "%5.2f %5.2f", r->b_r + SWRCAL_OFFSET_CONSTANT_DB, r->m_r - SWRCAL_NOMINAL_SLOPE_MV_PER_DB);
             PrintAt(p->x0 + 232, y, buff);
         }
+#endif
         if (r->hasPACurve){
             sprintf(buff, "%5.1f %5.1f %4.2f", r->Psat_mW / 1000.0f, r->kindex,
                     r->shape > 0.0f ? r->shape : 1.0f);
@@ -246,7 +273,11 @@ static void DrawAutoTablePane(void){
         }
         y += 22;
     }
+#ifdef USE_ANALOG_SWR
+    PrintAt(p->x0, y + 4, "C: coupling dB, leak: bridge |Gamma|, scale: refl/true", RA8875_LIGHT_GREY);
+#else
     PrintAt(p->x0, y + 4, "o: offset dB, s: slope adjustment mV/dB", RA8875_LIGHT_GREY);
+#endif
     PrintAt(p->x0, y + 22, "P = Psat tanh((k x)^shp)^(1/shp) W, x = drive", RA8875_LIGHT_GREY);
     PaneAutoTable.stale = false;
 }
@@ -280,6 +311,24 @@ static void DrawAutoPromptPane(void){
         case PowerCalSm_StateId_SETUP:{
             sprintf(buff, "Level: %u  (volume encoder)", autoCal.level);
             PrintAt(x, y, buff, RA8875_YELLOW); y += line;
+#ifdef USE_ANALOG_SWR
+            // The diode bridge has no L44 setting; its standards are two resistors
+            y += line;
+            sprintf(buff, "   and the %.1f and %.1f Ohm loads.", ED.SWRDiode_StdOhms[0], ED.SWRDiode_StdOhms[1]);
+            if (autoCal.level == 1){
+                PrintAt(x, y, "1: no wattmeter. Needs a 50 Ohm"); y += line;
+                PrintAt(x, y, "   load"); y += line;
+                PrintAt(x, y, buff); y += line;
+            } else if (autoCal.level == 2){
+                PrintAt(x, y, "2: two wattmeter readings a band,"); y += line;
+                PrintAt(x, y, "   near 2 W and at full power,"); y += line;
+                PrintAt(x, y, buff); y += line;
+            } else {
+                PrintAt(x, y, "3: 8 wattmeter readings a band,"); y += line;
+                PrintAt(x, y, "   full power down to 13 dB less,"); y += line;
+                PrintAt(x, y, buff); y += line;
+            }
+#else
             sprintf(buff, "L44 turns: %u  (filter encoder)", ED.SWR_CouplerTurns);
             PrintAt(x, y, buff, RA8875_YELLOW); y += 2*line;
             if (autoCal.level == 1){
@@ -293,6 +342,7 @@ static void DrawAutoPromptPane(void){
                 PrintAt(x, y, "3: 8 wattmeter readings a band,"); y += line;
                 PrintAt(x, y, "   then open and short."); y += line;
             }
+#endif
             y += line;
             PrintAt(x, y, "Fit everything directly on the"); y += line;
             PrintAt(x, y, "antenna connector: no cables."); y += 2*line;
