@@ -206,6 +206,15 @@ bool GetSWRBridgeZero(float32_t *fwd_mV, float32_t *ref_mV);
  *        pin was at the ADC's full scale (3.3 V), so the voltage may be higher
  */
 uint32_t GetSWRBridgeClipped(void);
+
+/**
+ * @brief Line powers for one pair of detector pin readings
+ * @param fwd_mV, ref_mV Pin voltages in mV
+ * @param pf_W, pr_W Forward and reflected power on the line, in W
+ * @note The diode model (SWRDiode.h) with the parameters in ED, the current
+ *       band's couplings, and the receive-time zero (0 mV before there is one)
+ */
+void DiodeLinePowers(float32_t fwd_mV, float32_t ref_mV, float32_t *pf_W, float32_t *pr_W);
 #endif
 
 /**

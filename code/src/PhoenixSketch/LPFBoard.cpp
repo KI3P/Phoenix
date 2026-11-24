@@ -51,6 +51,9 @@ If not, see <https://www.gnu.org/licenses/>.
 
 #include "SDT.h"
 #include "LPFBoard_AD7991.h"
+#ifdef USE_ANALOG_SWR
+#include "SWRDiode.h"
+#endif
 
 // LPF_Register bit map:
 // Bit   Pin    Description     Receive            Transmit
@@ -550,7 +553,6 @@ static const int SWR_REV_PIN = 27;   // A13 reverse
 static const int ADC_BITS = 12;
 static const int ADC_AVERAGING = 16;
 static const float32_t ADC_COUNTS = 4096.0f;   // 12-bit counts
-static const float32_t ADC_VREF   = 3.3f;      // volts
 static const float32_t ADC_FULL_SCALE_MV = 3300.0f;
 static const int ADC_CLIP_COUNTS = 4095;       // a reading this high may be clipped
 
@@ -569,6 +571,22 @@ static uint32_t bridgeClipped = 0;   // readings at the ADC's full scale, since 
 
 static float32_t CountsToMV(int counts){
     return (float32_t)counts * ADC_FULL_SCALE_MV / ADC_COUNTS;
+}
+
+/** A detector channel's parameters from ED: 0 forward, 1 reflected */
+static struct SWRDiodeChannel DiodeChannel(int c){
+    struct SWRDiodeChannel ch = {ED.SWRDiode_k[c], ED.SWRDiode_IsRL_V[c], ED.SWRDiode_nVt_V[c]};
+    return ch;
+}
+
+void DiodeLinePowers(float32_t fwd_mV, float32_t ref_mV, float32_t *pf_W, float32_t *pr_W){
+    // Before the first receive-time zero, measure from 0 mV
+    float32_t zF = zeroValid ? zeroF_mV : 0.0f;
+    float32_t zR = zeroValid ? zeroR_mV : 0.0f;
+    int32_t band = ED.currentBand[ED.activeVFO];
+    struct SWRDiodeChannel chF = DiodeChannel(0), chR = DiodeChannel(1);
+    *pf_W = SWRDiodePower_W(SWRDiodeVpFromPin(fwd_mV, zF, &chF), ED.SWRDiode_Coupling_dB[band][0]);
+    *pr_W = SWRDiodePower_W(SWRDiodeVpFromPin(ref_mV, zR, &chR), ED.SWRDiode_Coupling_dB[band][1]);
 }
 
 /** Read both detector pins once, in counts; true if either is at full scale */
@@ -627,6 +645,11 @@ static float32_t SWRFromPowers(float32_t fwd_W, float32_t ref_W){
  * - ED.SWR_R_SlopeAdj[band]: Reflected channel slope adjustment
  * - ED.SWR_R_Offset[band]: Reflected channel offset
  *
+ * With USE_ANALOG_SWR the detectors are BAS70 diodes read on Teensy pins 26/27,
+ * and step 2 is the diode model instead (SWRDiode.h, DiodeLinePowers()): pin mV
+ * less the receive-time zero, to the peak RF voltage at each termination, to
+ * line power through the band's coupling (ED.SWRDiode_*).
+ *
  * Results are stored in module-level variables accessed via ReadSWR(),
  * ReadForwardPower(), and ReadReflectedPower().
  *
@@ -640,19 +663,15 @@ void PerformSWRBridgeReading(void) {
     int cF, cR;
     if (ReadBridgePins(&cF, &cR)) bridgeClipped++;
     AccumulateSWRBridgeStats(CountsToMV(cF), CountsToMV(cR));
-    float32_t rawFwd = (float32_t)cF;
-    float32_t rawRev = (float32_t)cR;
-    adcF_sRaw = 0.1f * rawFwd + 0.9f * adcF_sRaw;
-    adcR_sRaw = 0.1f * rawRev + 0.9f * adcR_sRaw;
+    adcF_sRaw = 0.1f * (float32_t)cF + 0.9f * adcF_sRaw;
+    adcR_sRaw = 0.1f * (float32_t)cR + 0.9f * adcR_sRaw;
 
-    // counts -> volts
-    float32_t Vfwd = (rawFwd / ADC_COUNTS) * ADC_VREF;
-    float32_t Vrev = (rawRev / ADC_COUNTS) * ADC_VREF;
-
-    // 20 dB coupler assumed => x10 voltage. Square before averaging: the mean
-    // of the voltage is not the mean power on a modulated signal.
-    float32_t pf = powf(Vfwd * 10.0f, 2.0f) / 50.0f;
-    float32_t pr = powf(Vrev * 10.0f, 2.0f) / 50.0f;
+    // Pin voltage -> peak RF voltage at each termination (the diode model,
+    // SWRDiode.h) -> power on the line through the band's coupling. Each
+    // reading is turned into watts before averaging: the mean of the voltage
+    // is not the mean power on a modulated signal.
+    float32_t pf, pr;
+    DiodeLinePowers(CountsToMV(cF), CountsToMV(cR), &pf, &pr);
     Pf_W = SWR_POWER_EMA_ALPHA * pf + (1.0f - SWR_POWER_EMA_ALPHA) * Pf_W;
     Pr_W = SWR_POWER_EMA_ALPHA * pr + (1.0f - SWR_POWER_EMA_ALPHA) * Pr_W;
     PowerMeterAddBridgeSample(pf, pr, millis());
