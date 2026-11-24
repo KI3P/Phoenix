@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <iostream>
 #include "../src/PhoenixSketch/SDT.h"
+#include "SWRTestMode.h"
 #include "Adafruit_I2CDevice.h"
 #include "atu_plant/ATUModel.h"
 
@@ -146,7 +147,7 @@ protected:
     }
 };
 
-TEST_F(ATUTuneTest, ReadProgramReadsBypassThenTheOperatorSetting) {
+TEST_F(ATUTuneTest, AD7991_ONLY(ReadProgramReadsBypassThenTheOperatorSetting)) {
     plantLoad = {100.0f, 0.0f};                 // |Gamma| = 1/3 straight through
     const uint32_t op = ATU_PACK(1, 0, 0, 0x02, 0x10);
     SetATUPacked(op);
@@ -169,7 +170,7 @@ TEST_F(ATUTuneTest, ReadProgramReadsBypassThenTheOperatorSetting) {
     ExpectBackInReceive();
 }
 
-TEST_F(ATUTuneTest, ReturnsToCWReceiveWhenStartedThere) {
+TEST_F(ATUTuneTest, AD7991_ONLY(ReturnsToCWReceiveWhenStartedThere)) {
     ModeSm_dispatch_event(&modeSM, ModeSm_EventId_TO_CW_MODE);
     ASSERT_EQ(modeSM.state_id, ModeSm_StateId_CW_RECEIVE);
     ASSERT_EQ(ATUTuneStart(ATU_PROG_READ), ATU_OK);
@@ -251,7 +252,7 @@ TEST_F(ATUTuneTest, BridgeAndPowerCalibrationAreLockedOutWhileRunning) {
     EXPECT_EQ(Cat("BR0;"), "");
 }
 
-TEST_F(ATUTuneTest, CatStartsReportsAndStops) {
+TEST_F(ATUTuneTest, AD7991_ONLY(CatStartsReportsAndStops)) {
     plantLoad = {25.0f, 0.0f};
     EXPECT_EQ(Cat("AX2;"), "");
     EXPECT_TRUE(ATUTuneActive());
@@ -538,7 +539,7 @@ TEST_F(ATUMemoryTest, StatusTableRowsSayWhatIsStored) {
     EXPECT_STREQ(row, "20M    --");
 }
 
-TEST_F(ATUMemoryTest, ARetuneSearchesAfreshAndStoresAgain) {
+TEST_F(ATUMemoryTest, AD7991_ONLY(ARetuneSearchesAfreshAndStoresAgain)) {
     MakePlant(0.05, 7);
     SetFrequency("FA00007100000;");
     plantLoad = {120.0f, -60.0f};
@@ -566,7 +567,7 @@ TEST_F(ATUMemoryTest, ARetuneSearchesAfreshAndStoresAgain) {
     ExpectBackInReceive();
 }
 
-TEST_F(ATUMemoryTest, TuneOnOneAntennaLeavesTheOtherAntennasAlone) {
+TEST_F(ATUMemoryTest, AD7991_ONLY(TuneOnOneAntennaLeavesTheOtherAntennasAlone)) {
     MakePlant(0.05, 8);
     SetFrequency("FA00014200000;");
     const uint32_t onAnt0 = ATU_PACK(1, 0, 0, 0x21, 0x05);
@@ -673,7 +674,7 @@ uint32_t BestReading(const ATUTuneRecord *r){
 
 }  // namespace
 
-TEST_F(ATUTuneAlgoTest, NearMatchStaysBypassed) {
+TEST_F(ATUTuneAlgoTest, AD7991_ONLY(NearMatchStaysBypassed)) {
     MakePlant(0.05, 1);
     SetFrequency("FA00014200000;");
     plantLoad = {55.0f, 8.0f};                  // SWR 1.2
@@ -687,7 +688,7 @@ TEST_F(ATUTuneAlgoTest, NearMatchStaysBypassed) {
     ExpectBackInReceive();
 }
 
-TEST_F(ATUTuneAlgoTest, OpenOrShortIsReportedAsAnAntennaFault) {
+TEST_F(ATUTuneAlgoTest, AD7991_ONLY(OpenOrShortIsReportedAsAnAntennaFault)) {
     MakePlant(0.05, 2);
     SetFrequency("FA00007100000;");
     plantLoad = {0.05f, 0.0f};                  // a short
@@ -700,7 +701,7 @@ TEST_F(ATUTuneAlgoTest, OpenOrShortIsReportedAsAnAntennaFault) {
     ExpectBackInReceive();
 }
 
-TEST_F(ATUTuneAlgoTest, SearchesWithoutRepeatsAndEndsOnTheBestReading) {
+TEST_F(ATUTuneAlgoTest, AD7991_ONLY(SearchesWithoutRepeatsAndEndsOnTheBestReading)) {
     MakePlant(0.12, 3);
     SetFrequency("FA00007100000;");
     plantLoad = {200.0f, -100.0f};
@@ -716,7 +717,7 @@ TEST_F(ATUTuneAlgoTest, SearchesWithoutRepeatsAndEndsOnTheBestReading) {
     ExpectBackInReceive();
 }
 
-TEST_F(ATUTuneAlgoTest, NoMatchKeepsTheBestSettingAndSaysSo) {
+TEST_F(ATUTuneAlgoTest, AD7991_ONLY(NoMatchKeepsTheBestSettingAndSaysSo)) {
     // A load this network can't bring below SWR 1.7 on 160 m, that still reads
     // well below a total reflection at bypass (so it isn't an antenna fault)
     MakePlant(0.05, 4);
@@ -757,7 +758,7 @@ void PressButton(int32_t button){
 }
 }  // namespace
 
-TEST_F(ATUTuneAlgoTest, Button16StartsARetuneAndStoresIt) {
+TEST_F(ATUTuneAlgoTest, AD7991_ONLY(Button16StartsARetuneAndStoresIt)) {
     MakePlant(0.05, 9);
     SetFrequency("FA00007100000;");
     plantLoad = {200.0f, 0.0f};
@@ -815,7 +816,7 @@ TEST(ATUBoardNominal, SumsTheDesignValues) {
     EXPECT_FLOAT_EQ(ATUNominalCapacitance_pF(0x05), 10.0f + 47.0f);
 }
 
-TEST_F(ATUTuneAlgoTest, StatusTextShowsTheSettingAndTheTuner) {
+TEST_F(ATUTuneAlgoTest, AD7991_ONLY(StatusTextShowsTheSettingAndTheTuner)) {
     char l1[16], l2[16];
     SetFrequency("FA00014200000;");
     AddMillisTime(ATU_STATUS_HOLD_MS + 1);      // nothing recent from earlier tests
@@ -907,7 +908,7 @@ TEST_F(ATUTuneAlgoTest, CatACStartsStopsAndBypassesTheTuner) {
     ATUMemoryForget(BAND_20M, 0);
 }
 
-TEST_F(ATUTuneAlgoTest, OnTheBalunOutputEveryReadingKeepsIt) {
+TEST_F(ATUTuneAlgoTest, AD7991_ONLY(OnTheBalunOutputEveryReadingKeepsIt)) {
     MakePlant(0.05, 13);
     SetFrequency("FA00007100000;");
     ED.antennaSelection[BAND_40M] = 0;
@@ -935,7 +936,7 @@ TEST_F(ATUTuneAlgoTest, OnTheBalunOutputEveryReadingKeepsIt) {
     ExpectBackInReceive();
 }
 
-TEST_F(ATUTuneAlgoTest, AbortMidSearchUnkeysAndRestoresTheOperatorSetting) {
+TEST_F(ATUTuneAlgoTest, AD7991_ONLY(AbortMidSearchUnkeysAndRestoresTheOperatorSetting)) {
     MakePlant(0.05, 5);
     SetFrequency("FA00014200000;");
     plantLoad = {25.0f, 60.0f};
@@ -955,7 +956,7 @@ TEST_F(ATUTuneAlgoTest, AbortMidSearchUnkeysAndRestoresTheOperatorSetting) {
     ExpectBackInReceive();
 }
 
-TEST_F(ATUTuneAlgoTest, CatAYPagesThroughTheReadings) {
+TEST_F(ATUTuneAlgoTest, AD7991_ONLY(CatAYPagesThroughTheReadings)) {
     MakePlant(0.05, 6);
     SetFrequency("FA00007100000;");
     plantLoad = {12.5f, 0.0f};
@@ -985,7 +986,7 @@ TEST_F(ATUTuneAlgoTest, CatAYPagesThroughTheReadings) {
     EXPECT_EQ(Cat("AYx1;"), "?;");
 }
 
-TEST_F(ATUTuneAlgoTest, TunesOtherBuildsCloseToTheirBestOnEveryBand) {
+TEST_F(ATUTuneAlgoTest, AD7991_ONLY(TunesOtherBuildsCloseToTheirBestOnEveryBand)) {
     // Each build's coils and capacitors differ from the reference board; the
     // tuner doesn't know the board at all. "Shortfall" is how far the tuned SWR
     // is above the better of the best the build allows and SRCH_GOOD_SWR (1.2),

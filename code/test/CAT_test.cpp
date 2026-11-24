@@ -3614,6 +3614,7 @@ TEST(CAT, StrayNewlineTerminatedBytesAreDiscarded) {
     ED.currentBand[VFO_A] = savedBand;
 }
 
+#ifndef ATU_PRESENT   // a Config.h with the tuner builds the real AC (ATUTune_test.cpp)
 TEST(CAT, ACWithoutTheTunerAnswersLikeARadioWithNoTuner) {
     // Kenwood's antenna tuner command: a build without ATU_PRESENT reads "thru,
     // not tuning" and accepts settings without acting on them
@@ -3624,3 +3625,4 @@ TEST(CAT, ACWithoutTheTunerAnswersLikeARadioWithNoTuner) {
     char cmd3[] = "AC020;";
     EXPECT_STREQ(command_parser(cmd3), "?;");
 }
+#endif

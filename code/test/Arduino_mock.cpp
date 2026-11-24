@@ -259,6 +259,33 @@ uint8_t getPinMode(uint16_t pin){
     return 0;
 }
 
+// Analog input: Teensyduino's defaults are 10 bits and averaging 4
+static int analog_value[NUMPINS];
+static uint32_t analog_count[NUMPINS];
+static unsigned int analog_resolution = 10;
+static unsigned int analog_averaging = 4;
+
+int analogRead(uint8_t pin){
+    if (pin >= NUMPINS) return 0;
+    analog_count[pin]++;
+    return analog_value[pin];
+}
+void analogReadResolution(unsigned int bits){ analog_resolution = bits; }
+void analogReadAveraging(unsigned int num){ analog_averaging = num; }
+void SetAnalogReadValue(uint8_t pin, int value){
+    if (pin < NUMPINS) analog_value[pin] = value;
+}
+unsigned int GetAnalogReadResolution(void){ return analog_resolution; }
+unsigned int GetAnalogReadAveraging(void){ return analog_averaging; }
+uint32_t GetAnalogReadCount(uint8_t pin){
+    return (pin < NUMPINS) ? analog_count[pin] : 0;
+}
+void ResetAnalogRead(void){
+    for (int i = 0; i < NUMPINS; i++){ analog_value[i] = 0; analog_count[i] = 0; }
+    analog_resolution = 10;
+    analog_averaging = 4;
+}
+
 // Interrupt function mocks
 // For testing purposes, we just store the interrupt settings but don't actually
 // call the callbacks. Tests can call the interrupt handlers directly if needed.

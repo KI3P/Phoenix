@@ -1,6 +1,7 @@
 #include "gtest/gtest.h"
 
 #include "../src/PhoenixSketch/SDT.h"
+#include "SWRTestMode.h"
 #include "../src/PhoenixSketch/LPFBoard.h"
 
 // Helper functions to access the internal register state (defined in LPFBoard.cpp)
@@ -1759,14 +1760,14 @@ protected:
     }
 };
 
-TEST_F(SWRBridgePowerTest, SteadyCarrierReadsItsPower){
+TEST_F(SWRBridgePowerTest, AD7991_ONLY(SteadyCarrierReadsItsPower)){
     Steady(40.0f, 9.54f);                 // 10 W, SWR 2
     Read(300);
     EXPECT_NEAR(ReadForwardPower(), 10.0f, 0.05f);
     EXPECT_NEAR(ReadSWR(), 2.0f, 0.02f);
 }
 
-TEST_F(SWRBridgePowerTest, ModulatedSignalAveragesInWatts){
+TEST_F(SWRBridgePowerTest, AD7991_ONLY(ModulatedSignalAveragesInWatts)){
     // Half the readings at 10 W, half at 1 W: the average power is 5.5 W. The
     // mean in dB would be 35 dBm, 3.2 W.
     bridgeFwd_mV[0] = LineDbmToMV(40.0f); bridgeFwd_mV[1] = LineDbmToMV(30.0f);
@@ -1779,7 +1780,7 @@ TEST_F(SWRBridgePowerTest, ModulatedSignalAveragesInWatts){
     EXPECT_NEAR(PowerMeterSWR(millis()), 2.0f, 0.02f);
 }
 
-TEST_F(SWRBridgePowerTest, FailedReadIsLeftOut){
+TEST_F(SWRBridgePowerTest, AD7991_ONLY(FailedReadIsLeftOut)){
     Steady(40.0f, 20.0f);
     Read(300);
     // One pair of reads fails: readADCsingle() returns 65535, which in watts
@@ -1792,7 +1793,7 @@ TEST_F(SWRBridgePowerTest, FailedReadIsLeftOut){
     EXPECT_LT(ReadSWR(), 1.3f);
 }
 
-TEST_F(SWRBridgePowerTest, SWRStaysFiniteWhenReflectedExceedsForward){
+TEST_F(SWRBridgePowerTest, AD7991_ONLY(SWRStaysFiniteWhenReflectedExceedsForward)){
     bridgeFwd_mV[0] = bridgeFwd_mV[1] = LineDbmToMV(30.0f);
     bridgeRef_mV[0] = bridgeRef_mV[1] = LineDbmToMV(31.0f);
     Read(300);
