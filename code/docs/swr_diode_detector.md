@@ -1,0 +1,135 @@
+# SWR bridge with diode detectors (`USE_ANALOG_SWR`)
+
+How the firmware reads power and SWR when the K9HZ LPF board's bridge is built with
+diode detectors read by the Teensy's own ADC, instead of the AD8307 log amplifiers and
+the AD7991. Everything here is compiled only with `#define USE_ANALOG_SWR` in
+`Config.h`; without it the AD7991/AD8307 path is unchanged.
+
+## 1. The hardware
+
+K9HZ LPF control board, option 2, per channel (forward / reflected):
+
+```
+coupler ──► 52.3 Ω termination ──► BAS70 ──► 10 nF hold cap ──► 22k pot + 10k
+            (R20 / R28)            (D1/D2)   (C149 / C156)       (RV19 / RV27, R26 / R29)
+                                                 Vc                    │ wiper
+                                                                       ▼
+                                              Teensy pin 26 (A12, forward) / 27 (A13, reflected)
+```
+
+The AD7991, the REF3440 and the AD8307s are not fitted. A 10 nF capacitor from each
+Teensy pin to ground is recommended; it and the 10k series resistor make a 100 µs filter.
+
+The coupler takes about 20 dB off the line. The termination then sees a sine of peak
+`Vp`, the diode charges the hold capacitor to `Vc` a little below it, and the pot passes
+`k · Vc` to the pin (`k` about 0.8 as built).
+
+## 2. The detector model (`SWRDiode.h`)
+
+For an exponential diode in a peak detector the mean diode current equals the load
+current, which gives the exact relation
+
+$$
+I_s R_L \left( I_0\!\left(\tfrac{V_p}{nV_t}\right) e^{-V_c/nV_t} - 1 \right) = V_c
+$$
+
+with `I0` the modified Bessel function of order 0. Only the product `Is·RL` matters.
+Each channel has three numbers: `k`, `Is·RL` and `nVt` (held at 27 mV). At high level
+`Vc` is `Vp` less a nearly constant drop of about 0.15 V; at low level `Vc` goes as
+`Vp²`, the detectors' dead zone below a few hundred mV of `Vp`.
+
+The firmware solves the equation both ways by bisection in logs (`SWRDiodeVcFromVp`,
+`SWRDiodeVpFromVc`). From the pin:
+
+$$
+V_c = \frac{V_\text{pin} - V_\text{zero}}{k}, \qquad
+P_\text{line} = 10^{C/10}\,\frac{V_p^2}{2 \cdot 52.3}, \qquad
+|\Gamma| = \frac{V_{p,r}}{V_{p,f}}\;10^{(C_r - C_f)/20}
+$$
+
+with `C_f`, `C_r` the band's forward and reflected couplings.
+
+Bench check, 20 m into 50 Ω with a Taidacent HP363 (2026-11-24): with `k` 0.809 and
+`Is·RL` 3.16 mV the model reads every point from 0.5 W to 9 W within 0.3 dB of the meter.
+
+## 3. What the firmware does
+
+| Where | What |
+| --- | --- |
+| `LPFBoard.cpp` `InitSWRControl` | ADC at 12 bits, 16× hardware averaging |
+| `LPFBoard.cpp` `PerformSWRBridgeReading` | every 10 ms while transmitting: both pins, into the bridge statistics (CAT `BR`) and through `DiodeLinePowers()` to forward and reflected power, averaged in watts; SWR from the averages |
+| `LPFBoard.cpp` `SampleSWRBridgeZero` | every 100 ms while receiving (`DSP.cpp`): each pin's no-RF voltage, a running average; readings above 100 mV are left out |
+| `LPFBoard.cpp` `GetSWRBridgeClipped` | readings at the ADC's 3.3 V full scale since the last clear |
+| `ATUTune.cpp` | the tuner's |Γ| through the model; tune power at least 10 W (`ATU_DIODE_MIN_TUNE_POWER_W`), so a reflection of a few percent clears the dead zone; NO CAL only when a parameter is out of range |
+| `HardwareSm_PowerAutoCalibration.cpp` | the AUTO calibration on the diode model (Section 4) |
+| `MainBoard_Display.cpp` | self-test row "SWR bridge, analog diode" with both pins' no-RF voltage |
+
+Stored per radio (`ED`, saved as JSON): `SWRDiode_k[2]`, `SWRDiode_IsRL_V[2]`,
+`SWRDiode_nVt_V[2]` (index 0 forward, 1 reflected); per band
+`SWRDiode_Coupling_dB[band][2]`, `SWRDiode_CalFlags` (`SWRDIODE_CAL_FWD`,
+`SWRDIODE_CAL_REF`) and `SWRDiode_CalDate`; and `SWRDiode_StdOhms[2]`, the measured
+resistance of the two reflection standards. Defaults: the 20 m bench fit, 20 dB
+couplings, 25.7 Ω and 90.8 Ω.
+
+## 4. Calibration
+
+Menu → Calibration → Power, button 1 (AUTO), level on the volume encoder. The session
+is the log-amp one with the diode model in its fits:
+
+| Step | Connector | What it gives |
+| --- | --- | --- |
+| Load | 50 Ω load (through the wattmeter at levels 2 and 3) | Level 2: each band's forward coupling from readings near 2 W and at full power. Level 3: 8 readings, full power down to 13 dB less, plus a repeat for drift; the forward detector's shape (`k`, `Is·RL`) fitted on 20 m (or the first band) with its coupling held at 20 dB, then every band's coupling. All levels: the PA curve and SSB gain. |
+| Low standard | the resistor below 50 Ω (25.7 Ω: Γ = −0.321, SWR 1.95) | swept by the SSB tone from 10 W down in 2 dB steps |
+| High standard | the resistor above 50 Ω (90.8 Ω: Γ = +0.290, SWR 1.82) | the same |
+
+The standards give each band's reflected coupling and the bridge's leak (its
+directivity). With the couplings equal the radio measures `ρ = s·|Γ + d|` on each
+standard; one each side of 50 Ω gives
+
+$$
+s = \frac{\rho_\text{hi} + \rho_\text{lo}}{\Gamma_\text{hi} - \Gamma_\text{lo}}, \qquad
+d = \frac{\rho_\text{hi}}{s} - \Gamma_\text{hi}, \qquad
+C_r = C_f - 20\log_{10} s
+$$
+
+Level 3 also fits the reflected detector's shape on the reference band. A resistor does
+not make the PA oscillate, so the open/short oscillation checks are not run.
+
+A band passes when: its forward fit is within 0.3 dB rms and 0.6 dB worst (level 3), the
+repeat within 0.2 dB, the coupling within 3 dB of 20 dB (4 dB above 20 m), each
+standard's |Γ| within 0.5 dB rms over its sweep, the reflected coupling within 3 dB of
+the forward, the leak below 0.1 (20 dB directivity), the load's SWR below 1.3 (1.5 above
+20 MHz), and a PA curve was fitted. Passed bands store their couplings, flags, date and PA
+curve; the shapes are stored if the band they were fitted on passed. A failed band keeps
+its previous calibration.
+
+## 5. CAT
+
+| Command | |
+| --- | --- |
+| `BR0;` `BR1;` `BR;` | clear, sample once, read the bridge statistics: `BR<n>,<fwd mV>,<sd>,<ref mV>,<sd>;` pin voltages |
+| `BQ;` | the diode parameters for the current band: `BQ<band>,<kF>,<IsRL F mV>,<nVt F mV>,<kR>,<IsRL R mV>,<nVt R mV>,<C_f>,<C_r>,<flags>;` |
+| `BQ<K\|I\|N\|C><F\|R><7 chars>;` | set one: `K` k (0.05–1.5), `I` Is·RL in mV, `N` nVt in mV, `C` the current band's coupling in dB; saved to flash. Example `BQCR020.500;` |
+
+`code/tools/Measure-SWRBridge.ps1` keys a CW carrier over CAT, reads `BR`, asks for the
+wattmeter reading in dBm and writes a CSV, for fitting by hand.
+
+## 6. Limits
+
+- Below about 40–90 mW on the line a detector is in its dead zone: a reflection of 2 %
+  at 10 W reads as about |Γ| 0.02 (SWR 1.04) whatever it is. That is why the ATU tunes at
+  10 W.
+- The pin clips at 3.3 V. With `k` 0.81 the forward pin is about 2.45 V at 10 W and
+  would clip at about 18 W; for a 20 W PA turn RV19 down to `k` about 0.6.
+- Above the standards' range (about 1.3–1.5 V peak on the reflected detector) the model
+  extrapolates.
+- The model holds `nVt` at 27 mV; `k` and `Is·RL` absorb a different diode.
+
+## 7. Tests
+
+`SWRDiode_test.cpp` (the model and the fits, including the 20 m bench readings),
+`LPFBoard_test.cpp` (`AnalogBridgeTest`, `AnalogBridgePowerTest`),
+`CAT_test.cpp` (`CATDiodeSWRTest`), `ATUTune_test.cpp` (the ATU tests on a diode plant,
+`PlantPin`) and `PowerCalibration_test.cpp` (`PowerCalAutoDiodeTest`). They build only
+with `USE_ANALOG_SWR`. Tests written against the AD7991 plant are marked
+`AD7991_ONLY` (`SWRTestMode.h`) and are reported as disabled in an analog build.
