@@ -116,4 +116,131 @@ float32_t SWRDiodeSWR(float32_t gamma){
     return (1.0f + gamma) / (1.0f - gamma);
 }
 
+// ---------------------------------------------------------------- calibration
+
+#define FIT_MISS_DB 99.0f          // the error counted for a point the model cannot reach
+#define FIT_K_MIN   0.05f
+#define FIT_K_MAX   1.5f
+#define FIT_LOG_ISRL_MIN -6.0f     // 1 uV
+#define FIT_LOG_ISRL_MAX  0.0f     // 1 V
+#define FIT_LOG_ISRL_STEP 0.5f
+#define FIT_GOLDEN_ITERATIONS 30
+static const float32_t GOLDEN = 0.6180340f;
+
+float32_t SWRDiodeErrorDB(const struct SWRDiodePoint *pts, int n, float32_t zero_mV,
+                          const struct SWRDiodeChannel *ch, float32_t coupling_dB,
+                          float32_t *worst_dB){
+    float32_t sum = 0.0f, worst = 0.0f;
+    for (int i = 0; i < n; i++){
+        float32_t vp = SWRDiodeVpFromPin(pts[i].pin_mV, zero_mV, ch);
+        float32_t e = FIT_MISS_DB;
+        if ((vp > 0.0f) && (pts[i].line_W > 0.0f))
+            e = 10.0f * log10f(SWRDiodePower_W(vp, coupling_dB) / pts[i].line_W);
+        sum += e * e;
+        if (fabsf(e) > worst) worst = fabsf(e);
+    }
+    if (worst_dB) *worst_dB = worst;
+    return (n > 0) ? sqrtf(sum / n) : 0.0f;
+}
+
+/** PRIVATE: the shape fit's objective, rms dB for one k and log10(Is*R_L) */
+struct ShapeProblem {
+    const struct SWRDiodePoint *pts;
+    int n;
+    float32_t zero_mV, coupling_dB, nvt_V;
+};
+
+static float32_t ShapeError(const ShapeProblem *p, float32_t k, float32_t logIsrl){
+    struct SWRDiodeChannel ch = {k, powf(10.0f, logIsrl), p->nvt_V};
+    return SWRDiodeErrorDB(p->pts, p->n, p->zero_mV, &ch, p->coupling_dB, NULL);
+}
+
+/** PRIVATE: the best k for one Is*R_L, by golden-section search; error in *err */
+static float32_t BestK(const ShapeProblem *p, float32_t logIsrl, float32_t *err){
+    float32_t a = FIT_K_MIN, b = FIT_K_MAX;
+    float32_t x1 = b - GOLDEN * (b - a), x2 = a + GOLDEN * (b - a);
+    float32_t f1 = ShapeError(p, x1, logIsrl), f2 = ShapeError(p, x2, logIsrl);
+    for (int i = 0; i < FIT_GOLDEN_ITERATIONS; i++){
+        if (f1 < f2){
+            b = x2; x2 = x1; f2 = f1;
+            x1 = b - GOLDEN * (b - a); f1 = ShapeError(p, x1, logIsrl);
+        } else {
+            a = x1; x1 = x2; f1 = f2;
+            x2 = a + GOLDEN * (b - a); f2 = ShapeError(p, x2, logIsrl);
+        }
+    }
+    float32_t k = 0.5f * (a + b);
+    *err = ShapeError(p, k, logIsrl);
+    return k;
+}
+
+struct SWRDiodeFit SWRDiodeFitShape(const struct SWRDiodePoint *pts, int n, float32_t zero_mV,
+                                    float32_t coupling_dB, float32_t nvt_V){
+    struct SWRDiodeFit fit = {false, 0, 0, coupling_dB, 0, 0};
+    if ((n < 3) || (n > SWRDIODE_FIT_MAX_POINTS) || (nvt_V <= 0.0f)) return fit;
+    ShapeProblem p = {pts, n, zero_mV, coupling_dB, nvt_V};
+
+    // Coarse: every half decade of Is*R_L
+    float32_t bestU = FIT_LOG_ISRL_MIN, bestErr = 1e30f;
+    for (float32_t u = FIT_LOG_ISRL_MIN; u <= FIT_LOG_ISRL_MAX + 1e-3f; u += FIT_LOG_ISRL_STEP){
+        float32_t e;
+        BestK(&p, u, &e);
+        if (e < bestErr){ bestErr = e; bestU = u; }
+    }
+    // Fine: golden-section search on log10(Is*R_L) around the best
+    float32_t a = fmaxf(bestU - FIT_LOG_ISRL_STEP, FIT_LOG_ISRL_MIN);
+    float32_t b = fminf(bestU + FIT_LOG_ISRL_STEP, FIT_LOG_ISRL_MAX);
+    float32_t x1 = b - GOLDEN * (b - a), x2 = a + GOLDEN * (b - a), f1, f2;
+    BestK(&p, x1, &f1);
+    BestK(&p, x2, &f2);
+    for (int i = 0; i < FIT_GOLDEN_ITERATIONS; i++){
+        if (f1 < f2){
+            b = x2; x2 = x1; f2 = f1;
+            x1 = b - GOLDEN * (b - a); BestK(&p, x1, &f1);
+        } else {
+            a = x1; x1 = x2; f1 = f2;
+            x2 = a + GOLDEN * (b - a); BestK(&p, x2, &f2);
+        }
+    }
+    float32_t u = 0.5f * (a + b), err;
+    fit.k = BestK(&p, u, &err);
+    fit.isrl_V = powf(10.0f, u);
+    struct SWRDiodeChannel ch = {fit.k, fit.isrl_V, nvt_V};
+    fit.rms_dB = SWRDiodeErrorDB(pts, n, zero_mV, &ch, coupling_dB, &fit.worst_dB);
+    fit.valid = fit.rms_dB < FIT_MISS_DB / 2;
+    return fit;
+}
+
+struct SWRDiodeFit SWRDiodeFitCoupling(const struct SWRDiodePoint *pts, int n, float32_t zero_mV,
+                                       const struct SWRDiodeChannel *ch){
+    struct SWRDiodeFit fit = {false, ch->k, ch->isrl_V, 0, 0, 0};
+    float32_t sum = 0.0f;
+    int used = 0;
+    for (int i = 0; i < n; i++){
+        float32_t vp = SWRDiodeVpFromPin(pts[i].pin_mV, zero_mV, ch);
+        if ((vp <= 0.0f) || (pts[i].line_W <= 0.0f)) continue;
+        sum += 10.0f * log10f(pts[i].line_W * 2.0f * SWRDIODE_TERM_OHMS / (vp * vp));
+        used++;
+    }
+    if (used == 0) return fit;
+    fit.coupling_dB = sum / used;
+    fit.rms_dB = SWRDiodeErrorDB(pts, n, zero_mV, ch, fit.coupling_dB, &fit.worst_dB);
+    fit.valid = true;
+    return fit;
+}
+
+float32_t SWRDiodeResistorGamma(float32_t ohms){
+    return (ohms - 50.0f) / (ohms + 50.0f);
+}
+
+bool SWRDiodeStandardsScale(float32_t rhoLo, float32_t rhoHi, float32_t gammaLo, float32_t gammaHi,
+                            float32_t *scale, float32_t *leak){
+    if (!(gammaLo < 0.0f) || !(gammaHi > 0.0f)) return false;
+    float32_t s = (rhoHi + rhoLo) / (gammaHi - gammaLo);
+    if (!(s > 0.0f)) return false;
+    *scale = s;
+    *leak = rhoHi / s - gammaHi;
+    return true;
+}
+
 #endif // USE_ANALOG_SWR

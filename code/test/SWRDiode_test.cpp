@@ -133,4 +133,113 @@ TEST(SWRDiode, SWRStaysFiniteAndSane){
     EXPECT_GT(SWRDiodeSWR(1.5f), 100.0f);
 }
 
+
+// ---------------------------------------------------------------- calibration
+
+/** Points for a channel at the given line powers, as the radio would read them */
+static int MakePoints(struct SWRDiodePoint *pts, const float32_t *watts, int n,
+                      const struct SWRDiodeChannel *ch, float32_t coupling_dB, float32_t zero_mV){
+    for (int i = 0; i < n; i++){
+        pts[i].line_W = watts[i];
+        pts[i].pin_mV = SWRDiodePinFromVp(SWRDiodeVpFromPower(watts[i], coupling_dB), zero_mV, ch);
+    }
+    return n;
+}
+
+TEST(SWRDiodeCal, ErrorIsZeroForTheChannelThatMadeThePoints){
+    const float32_t W[] = {10, 5, 2, 1, 0.5f};
+    struct SWRDiodePoint pts[5];
+    MakePoints(pts, W, 5, &BENCH, 20.0f, 1.3f);
+    float32_t worst;
+    EXPECT_NEAR(SWRDiodeErrorDB(pts, 5, 1.3f, &BENCH, 20.0f, &worst), 0.0f, 1e-3);
+    EXPECT_NEAR(worst, 0.0f, 2e-3);
+    // One dB more coupling reads one dB high everywhere
+    EXPECT_NEAR(SWRDiodeErrorDB(pts, 5, 1.3f, &BENCH, 21.0f, &worst), 1.0f, 1e-3);
+}
+
+TEST(SWRDiodeCal, ShapeFitRecoversTheChannel){
+    // A channel unlike the default, read from 10 W down to 0.5 W
+    const struct SWRDiodeChannel truth = {0.62f, 8.0e-3f, SWRDIODE_NVT_V};
+    const float32_t W[] = {10, 7, 5, 3.5f, 2.5f, 1.8f, 1.2f, 0.8f, 0.5f};
+    struct SWRDiodePoint pts[9];
+    MakePoints(pts, W, 9, &truth, 20.0f, 1.3f);
+    struct SWRDiodeFit f = SWRDiodeFitShape(pts, 9, 1.3f, 20.0f, SWRDIODE_NVT_V);
+    ASSERT_TRUE(f.valid);
+    EXPECT_NEAR(f.k, 0.62f, 0.01f);
+    EXPECT_NEAR(log10f(f.isrl_V), log10f(8.0e-3f), 0.15f);
+    EXPECT_LT(f.rms_dB, 0.01f);
+    EXPECT_LT(f.worst_dB, 0.02f);
+}
+
+TEST(SWRDiodeCal, ShapeFitOfTheBenchReadings){
+    // 20 m, HP363, 2026-11-24: the fit the defaults came from
+    struct SWRDiodePoint pts[] = {
+        {2268.8f, 9.1201f}, {1712.1f, 5.3703f}, {1109.3f, 2.3988f}, {684.6f, 1.0965f}, {415.1f, 0.52481f},
+    };
+    struct SWRDiodeFit f = SWRDiodeFitShape(pts, 5, 1.3f, 20.0f, SWRDIODE_NVT_V);
+    ASSERT_TRUE(f.valid);
+    EXPECT_NEAR(f.k, 0.809f, 0.02f);
+    EXPECT_LT(f.rms_dB, 0.2f);
+    EXPECT_LT(f.worst_dB, 0.35f);
+}
+
+TEST(SWRDiodeCal, ShapeFitNeedsThreePoints){
+    struct SWRDiodePoint pts[] = {{2268.8f, 9.12f}, {1712.1f, 5.37f}};
+    EXPECT_FALSE(SWRDiodeFitShape(pts, 2, 1.3f, 20.0f, SWRDIODE_NVT_V).valid);
+}
+
+TEST(SWRDiodeCal, CouplingFitFromOneMeterPoint){
+    // The coupler on another band takes 21.3 dB
+    const float32_t W[] = {10};
+    struct SWRDiodePoint pts[1];
+    MakePoints(pts, W, 1, &BENCH, 21.3f, 1.3f);
+    struct SWRDiodeFit f = SWRDiodeFitCoupling(pts, 1, 1.3f, &BENCH);
+    ASSERT_TRUE(f.valid);
+    EXPECT_NEAR(f.coupling_dB, 21.3f, 0.01f);
+    EXPECT_LT(f.rms_dB, 0.01f);
+}
+
+TEST(SWRDiodeCal, CouplingFitAveragesSeveralPointsInDB){
+    struct SWRDiodePoint pts[2];
+    const float32_t W[] = {10, 2};
+    MakePoints(pts, W, 2, &BENCH, 20.0f, 1.3f);
+    pts[0].line_W *= powf(10.0f, 0.02f);      // the meter reads 0.2 dB high here
+    pts[1].line_W /= powf(10.0f, 0.02f);      // and 0.2 dB low here
+    struct SWRDiodeFit f = SWRDiodeFitCoupling(pts, 2, 1.3f, &BENCH);
+    EXPECT_NEAR(f.coupling_dB, 20.0f, 0.01f);
+    EXPECT_NEAR(f.rms_dB, 0.2f, 0.01f);
+}
+
+TEST(SWRDiodeCal, CouplingFitWithNothingAboveTheZero){
+    struct SWRDiodePoint pts[] = {{1.0f, 10.0f}};
+    EXPECT_FALSE(SWRDiodeFitCoupling(pts, 1, 1.3f, &BENCH).valid);
+}
+
+TEST(SWRDiodeCal, ResistorGamma){
+    EXPECT_NEAR(SWRDiodeResistorGamma(25.7f), -0.3210f, 1e-4);
+    EXPECT_NEAR(SWRDiodeResistorGamma(90.8f), 0.2898f, 1e-4);
+    EXPECT_NEAR(SWRDiodeResistorGamma(50.0f), 0.0f, 1e-7);
+}
+
+TEST(SWRDiodeCal, StandardsGiveTheScaleAndTheLeak){
+    float32_t gLo = SWRDiodeResistorGamma(25.7f), gHi = SWRDiodeResistorGamma(90.8f);
+    // A reflected channel reading 8 % high (0.67 dB), and a leak of 0.02 (34 dB directivity)
+    float32_t s = 1.08f, d = 0.02f;
+    float32_t rhoLo = s * fabsf(gLo + d), rhoHi = s * fabsf(gHi + d);
+    float32_t scale, leak;
+    ASSERT_TRUE(SWRDiodeStandardsScale(rhoLo, rhoHi, gLo, gHi, &scale, &leak));
+    EXPECT_NEAR(scale, s, 1e-4);
+    EXPECT_NEAR(leak, d, 1e-4);
+    // Without a leak both standards read the same scale
+    ASSERT_TRUE(SWRDiodeStandardsScale(s * -gLo, s * gHi, gLo, gHi, &scale, &leak));
+    EXPECT_NEAR(scale, s, 1e-4);
+    EXPECT_NEAR(leak, 0.0f, 1e-4);
+}
+
+TEST(SWRDiodeCal, StandardsMustBeOneEachSideOfFiftyOhms){
+    float32_t scale, leak;
+    EXPECT_FALSE(SWRDiodeStandardsScale(0.3f, 0.3f, 0.29f, 0.29f, &scale, &leak));
+    EXPECT_FALSE(SWRDiodeStandardsScale(0.0f, 0.0f, -0.32f, 0.29f, &scale, &leak));
+}
+
 #endif // USE_ANALOG_SWR

@@ -136,5 +136,81 @@ float32_t SWRDiodeGamma(float32_t vpF_V, float32_t vpR_V, float32_t cF_dB, float
  */
 float32_t SWRDiodeSWR(float32_t gamma);
 
+// ---------------------------------------------------------------- calibration
+
+#define SWRDIODE_FIT_MAX_POINTS 16
+
+/** One calibration point: a detector pin's mean and the line power it saw */
+struct SWRDiodePoint {
+    float32_t pin_mV;     // pin voltage, mean over the point
+    float32_t line_W;     // power on the line at that detector: forward, or reflected
+};
+
+/** The result of a fit */
+struct SWRDiodeFit {
+    bool valid;           // false with too few points, or no solution in range
+    float32_t k;          // the channel's pot ratio (shape fits)
+    float32_t isrl_V;     // Is * R_L (shape fits)
+    float32_t coupling_dB;// the band's coupling (coupling fits)
+    float32_t rms_dB;     // rms of model power against the points' power, dB
+    float32_t worst_dB;   // largest absolute difference, dB
+};
+
+/**
+ * @brief Line power error of a channel against the points, in dB: rms and worst
+ * @return rms; worst_dB filled if not NULL. Points at or below the zero count as
+ *         a large error.
+ */
+float32_t SWRDiodeErrorDB(const struct SWRDiodePoint *pts, int n, float32_t zero_mV,
+                          const struct SWRDiodeChannel *ch, float32_t coupling_dB,
+                          float32_t *worst_dB);
+
+/**
+ * @brief Fit a channel's shape, k and Is * R_L, to points whose line power is
+ *        known, with the coupling and nVt held
+ * @param n At least 3 points, spread over 6 dB or more of power
+ * @note k and the coupling trade off against each other almost exactly, so the
+ *       coupling is held (the nominal 20 dB on the band the shape is fitted on)
+ *       and fitted per band afterwards with SWRDiodeFitCoupling(). Searches k in
+ *       0.05..1.5 and Is * R_L in 1 uV..1 V. About 50,000 detector solutions:
+ *       tens of milliseconds on the Teensy; for a calibration, not the loop.
+ */
+struct SWRDiodeFit SWRDiodeFitShape(const struct SWRDiodePoint *pts, int n, float32_t zero_mV,
+                                    float32_t coupling_dB, float32_t nvt_V);
+
+/**
+ * @brief Fit a band's coupling to points, with the channel's shape held
+ * @param n At least 1 point above the zero
+ * @return The coupling is the mean, in dB, of what each point needs
+ */
+struct SWRDiodeFit SWRDiodeFitCoupling(const struct SWRDiodePoint *pts, int n, float32_t zero_mV,
+                                       const struct SWRDiodeChannel *ch);
+
+/**
+ * @brief Reflection coefficient of a resistor on a 50 Ohm line
+ * @return (R - 50) / (R + 50): negative below 50 Ohm
+ */
+float32_t SWRDiodeResistorGamma(float32_t ohms);
+
+/**
+ * @brief The reflected channel's scale and the bridge's leak, from the two
+ *        resistive standards
+ * @param rhoLo, rhoHi |Gamma| measured on the low (below 50 Ohm) and high
+ *        standard with the couplings as they are
+ * @param gammaLo, gammaHi The standards' true Gamma (SWRDiodeResistorGamma);
+ *        gammaLo < 0 < gammaHi
+ * @param scale Filled: the measured |Gamma| over the true one. The reflected
+ *        coupling is right when this is 1; lower it by 20*log10(scale) dB.
+ * @param leak Filled: the real part of the bridge's leak (its directivity),
+ *        which adds to Gamma: |leak| of 0.03 is 30 dB directivity
+ * @return false if the standards are not one each side of 50 Ohm, or the
+ *         measurements give no positive scale
+ * @note Model: rho = scale * |gamma + leak|, with the leak in phase with the
+ *       resistors' (real) Gamma. Solves rhoHi = scale (gammaHi + leak) and
+ *       rhoLo = scale (|gammaLo| - leak).
+ */
+bool SWRDiodeStandardsScale(float32_t rhoLo, float32_t rhoHi, float32_t gammaLo, float32_t gammaHi,
+                            float32_t *scale, float32_t *leak);
+
 #endif // USE_ANALOG_SWR
 #endif // SWRDIODE_H
