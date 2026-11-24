@@ -183,6 +183,16 @@ struct AutoCalBandResult {
     float32_t S50;            // SWR of the load
     bool checked;             // the acceptance checks have run
     uint32_t failBits;        // AUTO_FAIL_* bits; 0 means passed
+#ifdef USE_ANALOG_SWR
+    // Diode detectors (SWRDiode.h). forwardRms_dB, forwardWorst_dB and drift_dB
+    // are the forward coupling fit's; level2Delta_dB is the coupling less 20 dB;
+    // reflectedRms_dB the scatter of the standards' |Gamma| over their sweeps.
+    float32_t couplingF_dB;   // forward coupling
+    float32_t couplingR_dB;   // reflected coupling
+    float32_t rhoLo, rhoHi;   // |Gamma| measured on the low and high standard, couplings equal
+    float32_t reflScale;      // measured over true |Gamma|, couplings equal
+    float32_t leak;           // the bridge's leak (directivity), from the standards
+#endif
 };
 
 /**

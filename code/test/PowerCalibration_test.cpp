@@ -1,6 +1,7 @@
 
 #include <gtest/gtest.h>
 #include "SDT.h"
+#include "SWRTestMode.h"
 #include "PowerCalSm.h"
 
 #include <thread>
@@ -2540,7 +2541,7 @@ TEST_F(PowerCalAutoTest, LevelIsChosenOnlyInSetup) {
     EXPECT_EQ(autoCal.level, 1) << "Level cannot change once the session has started";
 }
 
-TEST_F(PowerCalAutoTest, Level1SessionVisitsLoadOpenShortWithoutOperatorReadings) {
+TEST_F(PowerCalAutoTest, AD7991_ONLY(Level1SessionVisitsLoadOpenShortWithoutOperatorReadings)) {
     EnterAuto(1);
     Select(); // SETUP -> PROMPT
     EXPECT_EQ(powerSM.state_id, PowerCalSm_StateId_PROMPT);
@@ -2686,7 +2687,7 @@ TEST_F(PowerCalAutoTest, ResetDuringAPointUnkeys) {
         << "Unkeyed at once, without waiting for the service";
 }
 
-TEST_F(PowerCalAutoTest, OscillationAbandonsThatBandsSweepOnly) {
+TEST_F(PowerCalAutoTest, AD7991_ONLY(OscillationAbandonsThatBandsSweepOnly)) {
     EnterAuto(1);
     radio.oscillateBand = BAND_40M;
     radio.oscillateStage = AUTO_STAGE_OPEN;
@@ -2714,7 +2715,7 @@ TEST_F(PowerCalAutoTest, OscillationAbandonsThatBandsSweepOnly) {
     EXPECT_EQ(powerSM.state_id, PowerCalSm_StateId_DONE);
 }
 
-TEST_F(PowerCalAutoTest, RetryRunsTheSessionAgainForTheFailedBandsOnly) {
+TEST_F(PowerCalAutoTest, AD7991_ONLY(RetryRunsTheSessionAgainForTheFailedBandsOnly)) {
     EnterAuto(1);
     radio.oscillateBand = BAND_40M;
     radio.oscillateBothStandards = true;
@@ -2828,7 +2829,7 @@ TEST_F(PowerCalAutoTest, CATBridgeStatisticsAreRefusedDuringAuto) {
     EXPECT_STREQ(BR_write(clear), "");
 }
 
-TEST_F(PowerCalAutoTest, Level3StoresTheTrueCalibration) {
+TEST_F(PowerCalAutoTest, AD7991_ONLY(Level3StoresTheTrueCalibration)) {
     EnterAuto(3);
     RunSession();
     for (int32_t band : {BAND_40M, BAND_20M}) {
@@ -2857,7 +2858,7 @@ TEST_F(PowerCalAutoTest, Level3StoresTheTrueCalibration) {
     EXPECT_EQ(ED.SWR_CalLevel[BAND_80M], 0) << "Bands outside the session are untouched";
 }
 
-TEST_F(PowerCalAutoTest, Level1StoresTheDefaultsAndReadsSWRWell) {
+TEST_F(PowerCalAutoTest, AD7991_ONLY(Level1StoresTheDefaultsAndReadsSWRWell)) {
     EnterAuto(1);
     RunSession();
     EXPECT_FALSE(AutoAnyFailed());
@@ -2875,7 +2876,7 @@ TEST_F(PowerCalAutoTest, Level1StoresTheDefaultsAndReadsSWRWell) {
     }
 }
 
-TEST_F(PowerCalAutoTest, Level2ReadsTwoWattsCorrectly) {
+TEST_F(PowerCalAutoTest, AD7991_ONLY(Level2ReadsTwoWattsCorrectly)) {
     EnterAuto(2);
     RunSession();
     EXPECT_FALSE(AutoAnyFailed());
@@ -2894,7 +2895,7 @@ TEST_F(PowerCalAutoTest, Level2ReadsTwoWattsCorrectly) {
     }
 }
 
-TEST_F(PowerCalAutoTest, Level2WattmeterEntryErrorFailsTheBand) {
+TEST_F(PowerCalAutoTest, AD7991_ONLY(Level2WattmeterEntryErrorFailsTheBand)) {
     EnterAuto(2);
     radio.meterFactor = 10.0f; // 20 W entered for 2 W
     float32_t before = ED.SWR_F_Offset[BAND_40M] = 1.25f;
@@ -2906,7 +2907,7 @@ TEST_F(PowerCalAutoTest, Level2WattmeterEntryErrorFailsTheBand) {
     EXPECT_FLOAT_EQ(ED.SWR_F_Offset[BAND_40M], before) << "A failed band keeps its calibration";
 }
 
-TEST_F(PowerCalAutoTest, OscillationIntoTheShortLeavesTheOpenAlone) {
+TEST_F(PowerCalAutoTest, AD7991_ONLY(OscillationIntoTheShortLeavesTheOpenAlone)) {
     EnterAuto(3);
     radio.oscillateBand = BAND_20M;
     radio.oscillateStage = AUTO_STAGE_SHORT;
@@ -2925,7 +2926,7 @@ TEST_F(PowerCalAutoTest, OscillationIntoTheShortLeavesTheOpenAlone) {
     EXPECT_NEAR(StoredSWR(BAND_20M, 1.0f / 3.0f), 2.0f, 0.1);
 }
 
-TEST_F(PowerCalAutoTest, OscillationIntoTheOpenLeavesTheShortAlone) {
+TEST_F(PowerCalAutoTest, AD7991_ONLY(OscillationIntoTheOpenLeavesTheShortAlone)) {
     EnterAuto(3);
     radio.oscillateBand = BAND_40M;
     radio.oscillateStage = AUTO_STAGE_OPEN;
@@ -2945,7 +2946,7 @@ TEST_F(PowerCalAutoTest, OscillationIntoTheOpenLeavesTheShortAlone) {
     EXPECT_NEAR(StoredSWR(BAND_40M, 1.0f / 3.0f), 2.0f, 0.1);
 }
 
-TEST_F(PowerCalAutoTest, OscillationIntoBothStandardsFailsOnlyThatBand) {
+TEST_F(PowerCalAutoTest, AD7991_ONLY(OscillationIntoBothStandardsFailsOnlyThatBand)) {
     EnterAuto(1);
     radio.oscillateBand = BAND_40M;
     radio.oscillateBothStandards = true;
@@ -2961,7 +2962,7 @@ TEST_F(PowerCalAutoTest, OscillationIntoBothStandardsFailsOnlyThatBand) {
     EXPECT_EQ(ED.SWR_CalLevel[BAND_20M], 1);
 }
 
-TEST_F(PowerCalAutoTest, SkippingTheLoadKeepsThePowerCalibration) {
+TEST_F(PowerCalAutoTest, AD7991_ONLY(SkippingTheLoadKeepsThePowerCalibration)) {
     EnterAuto(1);
     ED.PowerCal_20W_Psat_mW[BAND_40M] = 12345.0f;
     RunSession(true);
@@ -3046,7 +3047,7 @@ TEST_F(PowerCalAutoTest, TheScreenDrawsInEveryState) {
  * fitted to no readings, the SSB correction came out near +77 dB and the tone
  * was keyed into the open at +72 dB DSP gain.
  */
-TEST_F(PowerCalAutoTest, NoBridgeReadingsKeepsTheStoredSSBDrive) {
+TEST_F(PowerCalAutoTest, AD7991_ONLY(NoBridgeReadingsKeepsTheStoredSSBDrive)) {
     EnterAuto(1);
     autoCal.bandMask = 1u << BAND_40M;
     ED.PowerCal_20W_DSP_Gain_correction_dB[BAND_40M] = 0.5f;
@@ -3070,7 +3071,7 @@ TEST_F(PowerCalAutoTest, NoBridgeReadingsKeepsTheStoredSSBDrive) {
  * Radio 1's 10 m: the forward detector over-reads by up to 2.3 dB in saturation.
  * Level 2's wattmeter reading at 0 dB puts the PA ceiling right; level 1 cannot.
  */
-TEST_F(PowerCalAutoTest, Level2TakesThePACeilingFromTheWattmeter) {
+TEST_F(PowerCalAutoTest, AD7991_ONLY(Level2TakesThePACeilingFromTheWattmeter)) {
     float32_t trueCeiling_mW = radio.Psat_mW * tanhf(radio.k);
     for (uint8_t level : {1, 2}) {
         SCOPED_TRACE(level);
@@ -3118,7 +3119,7 @@ private:
     std::streambuf *old;
 };
 
-TEST_F(PowerCalAutoTest, LogsTheOscillationAndItsConsequences) {
+TEST_F(PowerCalAutoTest, AD7991_ONLY(LogsTheOscillationAndItsConsequences)) {
     EnterAuto(1);
     radio.oscillateBand = BAND_40M;
     radio.oscillateBothStandards = true;
@@ -3143,7 +3144,7 @@ TEST_F(PowerCalAutoTest, LogsTheOscillationAndItsConsequences) {
     EXPECT_EQ(log.Count({"AUTOCAL-SKIP,20M"}), 0) << "nothing left out on 20 m";
 }
 
-TEST_F(PowerCalAutoTest, LogsTheShortOscillationAsOpenOnly) {
+TEST_F(PowerCalAutoTest, AD7991_ONLY(LogsTheShortOscillationAsOpenOnly)) {
     EnterAuto(1);
     autoCal.bandMask = 1u << BAND_20M;
     radio.oscillateBand = BAND_20M;
@@ -3156,7 +3157,7 @@ TEST_F(PowerCalAutoTest, LogsTheShortOscillationAsOpenOnly) {
     EXPECT_EQ(log.Count({"band fails"}), 0) << "open alone is not a failure";
 }
 
-TEST_F(PowerCalAutoTest, CompressionLeavesOutTheTopPointsAndExtendsTheSweep) {
+TEST_F(PowerCalAutoTest, AD7991_ONLY(CompressionLeavesOutTheTopPointsAndExtendsTheSweep)) {
     // Radio 2's 20, 17 and 12 m open on 2026-11-02: the PA at its ceiling into the
     // open at the sweep's first drive, so V_f hardly fell at the next point.
     // Level 3, so the stored reflected line can be checked against the truth
@@ -3183,7 +3184,7 @@ TEST_F(PowerCalAutoTest, CompressionLeavesOutTheTopPointsAndExtendsTheSweep) {
     EXPECT_NEAR(StoredSWR(BAND_40M, 1.0f / 3.0f), 2.0f, 0.05);
 }
 
-TEST_F(PowerCalAutoTest, ARiseInTheSweepAbandonsItAtOnce) {
+TEST_F(PowerCalAutoTest, AD7991_ONLY(ARiseInTheSweepAbandonsItAtOnce)) {
     // Radio 2's 10 m short on 2026-11-02: three good points, then V_f jumped up
     EnterAuto(1);
     autoCal.bandMask = 1u << BAND_20M;
@@ -3201,7 +3202,7 @@ TEST_F(PowerCalAutoTest, ARiseInTheSweepAbandonsItAtOnce) {
     EXPECT_TRUE(r->openOnly);
 }
 
-TEST_F(PowerCalAutoTest, AnOscillationStartingDuringAPointAbandonsTheSweepThere) {
+TEST_F(PowerCalAutoTest, AD7991_ONLY(AnOscillationStartingDuringAPointAbandonsTheSweepThere)) {
     // Radio 2's 10 m short at level 2 on 2026-11-02: the point where the
     // oscillation began fell only 5.5 mV with a spread of 56 mV (4 mV before).
     // Taken for compression, it was kept and the good point before it dropped.
@@ -3222,7 +3223,7 @@ TEST_F(PowerCalAutoTest, AnOscillationStartingDuringAPointAbandonsTheSweepThere)
     EXPECT_TRUE(r->openOnly);
 }
 
-TEST_F(PowerCalAutoTest, AMissingLoadFailsTheBand) {
+TEST_F(PowerCalAutoTest, AD7991_ONLY(AMissingLoadFailsTheBand)) {
     // 2026-11-02: the load came off part-way through radio 2's 160 m sweep
     EnterAuto(1);
     radio.loadMissingBand = BAND_40M;
@@ -3241,7 +3242,7 @@ TEST_F(PowerCalAutoTest, AMissingLoadFailsTheBand) {
     EXPECT_EQ(ED.SWR_CalLevel[BAND_20M], 1);
 }
 
-TEST_F(PowerCalAutoTest, PrintsTheResultsTableWhenTheChecksFinish) {
+TEST_F(PowerCalAutoTest, AD7991_ONLY(PrintsTheResultsTableWhenTheChecksFinish)) {
     EnterAuto(1);
     radio.loadMissingBand = BAND_40M;
     LogCapture log;
@@ -3366,7 +3367,7 @@ TEST_F(PowerCalAutoTest, LogsPointsWithTooFewOrRejectedReadings) {
     EXPECT_EQ(log.Count({"AUTOCAL-SKIP,40M,band,band fails,a point had too few bridge readings"}), 1);
 }
 
-TEST_F(PowerCalAutoTest, LogsTheCeilingDecisions) {
+TEST_F(PowerCalAutoTest, AD7991_ONLY(LogsTheCeilingDecisions)) {
     // Level 3: the over-reading 10 m ceiling points are left out of the forward fit
     {
         EnterAuto(3);
@@ -3393,7 +3394,7 @@ TEST_F(PowerCalAutoTest, LogsTheCeilingDecisions) {
     }
 }
 
-TEST_F(PowerCalAutoTest, LogsTheWeakPointsLeftOutOfS50) {
+TEST_F(PowerCalAutoTest, AD7991_ONLY(LogsTheWeakPointsLeftOutOfS50)) {
     EnterAuto(1);
     autoCal.bandMask = 1u << BAND_40M;
     LogCapture log;
@@ -3425,7 +3426,7 @@ TEST(PowerCalSSBGainOverride, TXGainUsesTheOverride) {
     EXPECT_FLOAT_EQ(TXgainDSP, normal_dB);
 }
 
-TEST_F(PowerCalAutoTest, LeavingRightAfterAcceptingStillStores) {
+TEST_F(PowerCalAutoTest, AD7991_ONLY(LeavingRightAfterAcceptingStillStores)) {
     EnterAuto(1);
     RunSession();
     Select(); // store...
@@ -3433,3 +3434,202 @@ TEST_F(PowerCalAutoTest, LeavingRightAfterAcceptingStillStores) {
     EXPECT_EQ(ED.SWR_CalLevel[BAND_40M], 1);
     EXPECT_EQ(ED.SWR_CalLevel[BAND_20M], 1);
 }
+
+#ifdef USE_ANALOG_SWR
+// ============================================================================
+// The AUTO session on the diode detectors (USE_ANALOG_SWR)
+// ============================================================================
+#include "SWRDiode.h"
+
+/**
+ * A radio with diode detectors: the true detector shapes and couplings differ
+ * from the stored defaults, the bridge leaks 0.02 in phase with the resistors'
+ * Gamma, and the standards are 25.7 and 90.8 Ohm.
+ */
+class PowerCalAutoDiodeTest : public PowerCalAutoTest {
+protected:
+    struct DiodeRadio {
+        struct SWRDiodeChannel fwd = {0.78f, 4.5e-3f, SWRDIODE_NVT_V};
+        struct SWRDiodeChannel ref = {0.70f, 2.5e-3f, SWRDIODE_NVT_V};
+        float32_t leak = 0.02f;
+        float32_t gamma50 = 0.01f;
+        bool loadOnLowStage = false;      // the operator left the 50 Ohm load on for the low standard
+        float32_t Psat_mW = 12000.0f, k = 6.0f;   // about 12 W at 0 dB
+        float32_t ssbGainFor3W_dB = 1.0f;
+        float32_t zero_mV = 2.0f * 3300.0f / 4096.0f;
+        float32_t couplingF(int32_t band) const { return 19.6f + 0.1f * band; }
+        float32_t couplingR(int32_t band) const { return couplingF(band) + 0.6f; }
+        float32_t ForwardPower_W(void) const {
+            if (autoCal.ssbMode)
+                return 3.0f * powf(10.0f, (autoCal.drive_dB - ssbGainFor3W_dB) / 10.0f);
+            return Psat_mW * tanhf(k * powf(10.0f, -autoCal.drive_dB / 10.0f)) / 1000.0f;
+        }
+        /** |Gamma| the reflected detector sees: the connector's, plus the leak */
+        float32_t SeenGamma(void) const {
+            float32_t g = gamma50;
+            if ((autoCal.stage == AUTO_STAGE_OPEN) && !loadOnLowStage) g = SWRDiodeResistorGamma(25.7f);
+            if (autoCal.stage == AUTO_STAGE_SHORT) g = SWRDiodeResistorGamma(90.8f);
+            return fabsf(g + leak);
+        }
+        /** The pins for a forward power and a seen |Gamma| on a band */
+        void Pins(int32_t band, float32_t P_W, float32_t gamma, float32_t *vf, float32_t *vr) const {
+            float32_t vpF = SWRDiodeVpFromPower(P_W, couplingF(band));
+            *vf = SWRDiodePinFromVp(vpF, zero_mV, &fwd);
+            *vr = SWRDiodePinFromVp(gamma * vpF * powf(10.0f, (couplingF(band) - couplingR(band)) / 20.0f),
+                                    zero_mV, &ref);
+        }
+    } diode;
+
+    float32_t savedK[2], savedIsRL[2], savedCoupling[NUMBER_OF_BANDS][2];
+    uint8_t savedFlags[NUMBER_OF_BANDS];
+    int32_t savedBand;
+
+    void SetUp() override {
+        PowerCalAutoTest::SetUp();
+        memcpy(savedK, ED.SWRDiode_k, sizeof(savedK));
+        memcpy(savedIsRL, ED.SWRDiode_IsRL_V, sizeof(savedIsRL));
+        memcpy(savedCoupling, ED.SWRDiode_Coupling_dB, sizeof(savedCoupling));
+        memcpy(savedFlags, ED.SWRDiode_CalFlags, sizeof(savedFlags));
+        savedBand = ED.currentBand[ED.activeVFO];
+        // The zero the radio learned while receiving: 2 counts on both pins
+        ResetAnalogRead();
+        SetAnalogReadValue(26, 2);
+        SetAnalogReadValue(27, 2);
+        for (int i = 0; i < 20; i++) SampleSWRBridgeZero();
+    }
+    void TearDown() override {
+        memcpy(ED.SWRDiode_k, savedK, sizeof(savedK));
+        memcpy(ED.SWRDiode_IsRL_V, savedIsRL, sizeof(savedIsRL));
+        memcpy(ED.SWRDiode_Coupling_dB, savedCoupling, sizeof(savedCoupling));
+        memcpy(ED.SWRDiode_CalFlags, savedFlags, sizeof(savedFlags));
+        ED.currentBand[ED.activeVFO] = savedBand;
+        ResetAnalogRead();
+    }
+
+    void DTick(void){
+        PowerCalSm_dispatch_event(&powerSM, PowerCalSm_EventId_DO);
+        PowerCalAutoService();
+        if ((powerSM.state_id == PowerCalSm_StateId_COLLECT) && !autoCal.servicePending){
+            float32_t vf, vr;
+            diode.Pins(autoCal.band, diode.ForwardPower_W(), diode.SeenGamma(), &vf, &vr);
+            for (int k = 0; k < 10; k++)
+                AccumulateSWRBridgeStats(vf, vr);
+        }
+    }
+    bool DRunUntil(PowerCalSm_StateId target, uint32_t maxTicks = 5000){
+        for (uint32_t k = 0; k < maxTicks; k++){
+            if (powerSM.state_id == target)
+                return true;
+            if (powerSM.state_id == PowerCalSm_StateId_METER_ENTRY){
+                meterEntries++;
+                SetMeasuredPower(diode.ForwardPower_W());
+                Select();
+            } else {
+                DTick();
+            }
+        }
+        return powerSM.state_id == target;
+    }
+    void DRunSession(void){
+        Select();                               // SETUP -> PROMPT
+        Select();                               // the load and wattmeter
+        ASSERT_TRUE(DRunUntil(PowerCalSm_StateId_PROMPT));
+        Select();                               // the 25.7 Ohm load
+        ASSERT_TRUE(DRunUntil(PowerCalSm_StateId_PROMPT));
+        Select();                               // the 90.8 Ohm load
+        ASSERT_TRUE(DRunUntil(PowerCalSm_StateId_REVIEW));
+    }
+    void Accept(void){
+        Select();
+        ASSERT_EQ(powerSM.state_id, PowerCalSm_StateId_DONE);
+        DTick();                                // the main loop stores
+    }
+
+    /** Line power the stored calibration reads on a band, against the truth, dB */
+    float32_t ForwardError_dB(int32_t band, float32_t P_W){
+        float32_t vf, vr, pf, pr;
+        diode.Pins(band, P_W, 0.0f, &vf, &vr);
+        ED.currentBand[ED.activeVFO] = band;
+        DiodeLinePowers(vf, vr, &pf, &pr);
+        return 10.0f * log10f(pf / P_W);
+    }
+    /** |Gamma| the stored calibration reads for a seen |Gamma| at 10 W */
+    float32_t StoredGamma(int32_t band, float32_t gamma){
+        float32_t vf, vr, pf, pr;
+        diode.Pins(band, 10.0f, gamma, &vf, &vr);
+        ED.currentBand[ED.activeVFO] = band;
+        DiodeLinePowers(vf, vr, &pf, &pr);
+        return sqrtf(pr / pf);
+    }
+};
+
+TEST_F(PowerCalAutoDiodeTest, Level3FitsTheDetectorsAndEachBand){
+    EnterAuto(3);
+    DRunSession();
+    for (int32_t band : {BAND_40M, BAND_20M}){
+        const AutoCalBandResult *r = GetAutoCalResult(band);
+        EXPECT_TRUE(r->checked);
+        EXPECT_EQ(r->failBits, 0u) << bands[band].name;
+        EXPECT_NEAR(r->leak, diode.leak, 0.005f) << bands[band].name;
+    }
+    EXPECT_EQ(meterEntries, 2u * 8u) << "8 wattmeter points a band";
+    Accept();
+    for (int32_t band : {BAND_40M, BAND_20M}){
+        SCOPED_TRACE(bands[band].name);
+        for (float32_t P : {0.5f, 2.0f, 10.0f})
+            EXPECT_NEAR(ForwardError_dB(band, P), 0.0f, 0.15f) << P << " W";
+        // A 2:1 load and an SWR 1.2 one, read as the bridge sees them
+        EXPECT_NEAR(StoredGamma(band, 1.0f / 3.0f), 1.0f / 3.0f, 0.01f);
+        EXPECT_NEAR(StoredGamma(band, 0.1f), 0.1f, 0.005f);
+        EXPECT_EQ(ED.SWRDiode_CalFlags[band], SWRDIODE_CAL_FWD | SWRDIODE_CAL_REF);
+        EXPECT_NEAR(ED.PowerCal_20W_Psat_mW[band], diode.Psat_mW, 0.03f * diode.Psat_mW);
+        EXPECT_NEAR(ED.PowerCal_20W_DSP_Gain_correction_dB[band], diode.ssbGainFor3W_dB, 0.1f);
+    }
+    // The reflected detector's shape: a small reflection, below the standards' range
+    for (int32_t band : {BAND_40M, BAND_20M})
+        EXPECT_NEAR(StoredGamma(band, 0.05f), 0.05f, 0.005f) << bands[band].name;
+    EXPECT_EQ(ED.SWRDiode_CalFlags[BAND_80M], savedFlags[BAND_80M]) << "bands outside the session are untouched";
+}
+
+TEST_F(PowerCalAutoDiodeTest, Level1KeepsTheForwardAndSetsTheReflected){
+    EnterAuto(1);
+    DRunSession();
+    EXPECT_FALSE(AutoAnyFailed());
+    EXPECT_EQ(meterEntries, 0u);
+    Accept();
+    for (int32_t band : {BAND_40M, BAND_20M}){
+        SCOPED_TRACE(bands[band].name);
+        EXPECT_FLOAT_EQ(ED.SWRDiode_Coupling_dB[band][0], savedCoupling[band][0]) << "no wattmeter, no change";
+        EXPECT_EQ(ED.SWRDiode_CalFlags[band], SWRDIODE_CAL_REF);
+        // The reflected coupling is set against the forward as it stands; the
+        // stored shapes are not the true ones, so this is close, not exact
+        EXPECT_NEAR(StoredGamma(band, 1.0f / 3.0f), 1.0f / 3.0f, 0.03f);
+    }
+}
+
+TEST_F(PowerCalAutoDiodeTest, Level2SetsTheForwardCouplingFromTheWattmeter){
+    EnterAuto(2);
+    DRunSession();
+    EXPECT_FALSE(AutoAnyFailed());
+    EXPECT_EQ(meterEntries, 2u * 2u) << "near 2 W and at the ceiling";
+    Accept();
+    for (int32_t band : {BAND_40M, BAND_20M}){
+        SCOPED_TRACE(bands[band].name);
+        EXPECT_NEAR(ForwardError_dB(band, 2.0f), 0.0f, 0.3f);
+        EXPECT_EQ(ED.SWRDiode_CalFlags[band], SWRDIODE_CAL_FWD | SWRDIODE_CAL_REF);
+    }
+}
+
+TEST_F(PowerCalAutoDiodeTest, TheLoadLeftOnForTheLowStandardFailsTheBand){
+    diode.loadOnLowStage = true;
+    EnterAuto(1);
+    DRunSession();
+    EXPECT_TRUE(AutoAnyFailed());
+    for (int32_t band : {BAND_40M, BAND_20M})
+        EXPECT_NE(GetAutoCalResult(band)->failBits, 0u) << bands[band].name;
+    Accept();
+    for (int32_t band : {BAND_40M, BAND_20M})
+        EXPECT_FLOAT_EQ(ED.SWRDiode_Coupling_dB[band][1], savedCoupling[band][1])
+            << bands[band].name << ": a failed band keeps its calibration";
+}
+#endif // USE_ANALOG_SWR
