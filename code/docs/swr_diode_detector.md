@@ -76,14 +76,15 @@ couplings, 25.7 Ω and 90.8 Ω.
 Menu → Calibration → Power, then Menu+ (button 1) for AUTO, level on the volume encoder. The filter
 encoder chooses the bands: all of them (160 m to 6 m, the default each time AUTO opens)
 or any one band. (With the log amps it sets the L44 turns; the diode bridge has none.)
-A retry of the failed bands shows as "the N that failed" until the encoder is turned.
+Each point is keyed for about 1.5 s (0.5 s settling, 1 s of readings) with 0.5 s off
+between points; a band takes about 35 s at level 1. A retry of the failed bands shows as "the N that failed" until the encoder is turned.
 With one band and level 3, the detector shapes are fitted on that band. The session
 is the log-amp one with the diode model in its fits:
 
 | Step | Connector | What it gives |
 | --- | --- | --- |
-| Load | 50 Ω load (through the wattmeter at levels 2 and 3) | Level 2: each band's forward coupling from readings near 2 W and at full power. Level 3: 8 readings, full power down to 13 dB less, plus a repeat for drift; the forward detector's shape (`k`, `Is·RL`) fitted on 20 m (or the first band) with its coupling held at 20 dB, then every band's coupling. All levels: the PA curve and SSB gain. |
-| Low standard | the resistor below 50 Ω (25.7 Ω: Γ = −0.321, SWR 1.95) | swept by the SSB tone from 10 W down in 2 dB steps |
+| Load | 50 Ω load (through the wattmeter at levels 2 and 3) | Levels 1 and 2: an 8-point attenuator sweep (0, 6, 12, 18, 21, 24, 27, 31.5 dB), denser where the PA comes out of saturation. Level 2: each band's forward coupling from readings near 2 W and at full power. Level 3: 8 readings, full power down to 13 dB less, plus a repeat for drift; the forward detector's shape (`k`, `Is·RL`) fitted on 20 m (or the first band) with its coupling held at 20 dB, then every band's coupling. All levels: the PA curve and SSB gain. |
+| Low standard | the resistor below 50 Ω (25.7 Ω: Γ = −0.321, SWR 1.95) | swept by the SSB tone in 4 steps of 3 dB: about 10, 5, 2.5 and 1.25 W |
 | High standard | the resistor above 50 Ω (90.8 Ω: Γ = +0.290, SWR 1.82) | the same |
 
 Any two resistors will do, one below and one above 50 Ohm (5-45 and 55-300 Ohm).

@@ -2584,7 +2584,11 @@ TEST_F(PowerCalAutoTest, Level2TakesTwoWattmeterReadingsPerBand) {
     Select();
     ASSERT_TRUE(RunUntil(PowerCalSm_StateId_PROMPT));
     EXPECT_EQ(meterEntries, 2u * 2u) << "Near 2 W and at the ceiling";
+#ifdef USE_ANALOG_SWR
+    EXPECT_EQ(collects[AUTO_STAGE_LOAD], 2u * 11u) << "8-point sweep, two wattmeter points and SSB point per band";
+#else
     EXPECT_EQ(collects[AUTO_STAGE_LOAD], 2u * 15u) << "Sweep, two wattmeter points and SSB point per band";
+#endif
 }
 
 TEST_F(PowerCalAutoTest, WattmeterEntryUnitsAndStepWorkWhileKeyed) {
@@ -2644,7 +2648,11 @@ TEST_F(PowerCalAutoTest, OnlyTheLevel1LoadStageCanBeSkipped) {
     Select(); // open fitted
     ASSERT_TRUE(RunUntil(PowerCalSm_StateId_PROMPT));
     EXPECT_EQ(forwardFits, 0u);
+#ifdef USE_ANALOG_SWR
+    EXPECT_EQ(collects[AUTO_STAGE_OPEN], 2u * 4u) << "4 points per resistor";
+#else
     EXPECT_EQ(collects[AUTO_STAGE_OPEN], 2u * 6u);
+#endif
 }
 
 TEST_F(PowerCalAutoTest, WattmeterEntryTimesOutUnkeyedAndRekeysOnSelect) {

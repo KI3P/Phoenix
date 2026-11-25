@@ -42,20 +42,35 @@ If not, see <https://www.gnu.org/licenses/>.
 #endif
 
 #define AUTO_DEFAULT_BAND_MASK  (((1u << (BAND_6M + 1)) - 1) & ~((1u << BAND_160M) - 1))
+#ifdef USE_ANALOG_SWR
+#define AUTO_LOAD_SWEEP_POINTS   8    // levels 1 and 2: the attenuator sweep, denser at the PA's knee
+#else
 #define AUTO_LOAD_SWEEP_POINTS  12    // levels 1 and 2: the attenuator sweep
+#endif
 #define AUTO_LEVEL3_POINTS       8    // level 3: 7 wattmeter levels plus the drift repeat
 #define AUTO_LEVEL3_FIT_POINTS   7    // level 3: the points the forward line is fitted to
 #define AUTO_LEVEL3_DRIFT_FIRST  1    // level 3: the point the drift repeat repeats
 #define AUTO_MAX_LOAD_POINTS    14    // level 2: the sweep, the 2 W wattmeter point and the ceiling's
+#ifdef USE_ANALOG_SWR
+#define AUTO_LEVEL2_METER_POINT  8    // level 2: the wattmeter point near 2 W
+#define AUTO_LEVEL2_CEILING_POINT 9   // level 2: the wattmeter point at 0 dB, the PA's ceiling
+#define AUTO_REFLECTION_POINTS   4    // the two resistors' sweeps: 10, 5, 2.5, 1.25 W
+static_assert(AUTO_LEVEL2_METER_POINT == AUTO_LOAD_SWEEP_POINTS, "the wattmeter points follow the sweep");
+#else
 #define AUTO_LEVEL2_METER_POINT 12    // level 2: the wattmeter point near 2 W
 #define AUTO_LEVEL2_CEILING_POINT 13  // level 2: the wattmeter point at 0 dB, the PA's ceiling
 #define AUTO_REFLECTION_POINTS   6    // open and short sweeps
+#endif
 #define AUTO_REFLECTION_EXTRA_POINTS 3 // open and short: points a sweep may add for compressed ones left out
 static_assert(SWRCAL_OSC_MAX_SHORT_FALLS == 3, "the log's oscillation reason says 3 points running");
 #define AUTO_MIN_READINGS       20    // fewer bridge readings in a point fails the band (about 0.3 s)
 #define AUTO_LEVEL2_TARGET_W     2.0f // level 2: wattmeter point near this power
 #define AUTO_REFLECTION_START_W  1.2f // open and short: first point near this power
+#ifdef USE_ANALOG_SWR
+#define AUTO_REFLECTION_STEP_DB  3.0f // the resistors: drive step (9 dB span over 4 points)
+#else
 #define AUTO_REFLECTION_STEP_DB  2.0f // open and short: drive step (10 dB span over 6 points)
+#endif
 #define AUTO_S50_MIN_POWER_W     0.1f // S50: only load points at least this strong
 #define AUTO_PSAT_MIN_MW      1000.0f // a 20 W PA curve outside these is not believed
 #define AUTO_PSAT_MAX_MW     60000.0f
@@ -77,7 +92,12 @@ static_assert(SWRCAL_OSC_MAX_SHORT_FALLS == 3, "the log's oscillation reason say
 #define AUTO_S50_MAX                 1.3f  // below 20 MHz
 #define AUTO_S50_MAX_HI              1.5f  // above 20 MHz
 
+#ifdef USE_ANALOG_SWR
+// The PA saturates by about 18 dB: little between 0 and 18, more at the knee
+static const float32_t sweepAtten_dB[AUTO_LOAD_SWEEP_POINTS] = {0, 6, 12, 18, 21, 24, 27, 31.5};
+#else
 static const float32_t sweepAtten_dB[AUTO_LOAD_SWEEP_POINTS] = {0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 31.5};
+#endif
 static const float32_t level3Atten_dB[AUTO_LEVEL3_POINTS] = {0, 5, 10, 15, 20, 25, 31.5, 5};
 
 // One calibration point: the drive and the averaged bridge readings
@@ -1606,12 +1626,20 @@ void AutoCalEnter(void){
     autoCal.failedMask = 0;
     autoCal.bandMask = AUTO_DEFAULT_BAND_MASK;
     autoCal.collectLoad_ms = 1000; // about 75 readings; shorter key-downs keep the load cooler
+#ifdef USE_ANALOG_SWR
+    autoCal.collectReflection_ms = 1000; // about 75 readings, as the load's
+#else
     autoCal.collectReflection_ms = 1500;
+#endif
     autoCal.minReadings = AUTO_MIN_READINGS;
     powerSM.vars.bandSettle_ms = 300;
     powerSM.vars.settle_ms = 500;
     powerSM.vars.collect_ms = autoCal.collectLoad_ms;
+#ifdef USE_ANALOG_SWR
+    powerSM.vars.rest_ms = 500;      // 10 W at most: the loads stay cool
+#else
     powerSM.vars.rest_ms = 1000;
+#endif
     powerSM.vars.meterTimeout_ms = 30000;
     memset(results, 0, sizeof(results));
     autoCal.resultsVersion++;
