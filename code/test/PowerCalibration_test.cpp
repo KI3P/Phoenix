@@ -3459,7 +3459,8 @@ protected:
         float32_t ssbGainFor3W_dB = 1.0f;
         float32_t zero_mV = 2.0f * 3300.0f / 4096.0f;
         float32_t couplingF(int32_t band) const { return 19.6f + 0.1f * band; }
-        float32_t couplingR(int32_t band) const { return couplingF(band) + 0.6f; }
+        float32_t reflectedMinusForward_dB = 0.6f;
+        float32_t couplingR(int32_t band) const { return couplingF(band) + reflectedMinusForward_dB; }
         float32_t ForwardPower_W(void) const {
             if (autoCal.ssbMode)
                 return 3.0f * powf(10.0f, (autoCal.drive_dB - ssbGainFor3W_dB) / 10.0f);
@@ -3729,6 +3730,30 @@ TEST_F(PowerCalAutoDiodeTest, EachResistorsValueIsEnteredAtItsPrompt){
         SCOPED_TRACE(bands[band].name);
         EXPECT_NEAR(StoredGamma(band, 1.0f / 3.0f), 1.0f / 3.0f, 0.01f);
         EXPECT_NEAR(StoredGamma(band, 0.1f), 0.1f, 0.005f);
+    }
+}
+
+// The bench radio's reflected side reads up to 6.7 dB more than its forward (6 m)
+TEST_F(PowerCalAutoDiodeTest, AReflectedCouplingSixDbFromTheForwardIsStored){
+    diode.reflectedMinusForward_dB = -6.7f;
+    EnterAuto(1);
+    DRunSession();
+    EXPECT_FALSE(AutoAnyFailed());
+    Accept();
+    for (int32_t band = FIRST_BAND; band <= LAST_BAND; band++){
+        if (!GetAutoCalResult(band)->inSession) continue;
+        EXPECT_LT(ED.SWRDiode_Coupling_dB[band][1], ED.SWRDiode_Coupling_dB[band][0] - 5.0f) << bands[band].name;
+        EXPECT_NEAR(StoredGamma(band, 1.0f / 3.0f), 1.0f / 3.0f, 0.03f) << bands[band].name;
+    }
+}
+
+TEST_F(PowerCalAutoDiodeTest, AReflectedCouplingElevenDbFromTheForwardFails){
+    diode.reflectedMinusForward_dB = -11.0f;
+    EnterAuto(1);
+    DRunSession();
+    for (int32_t band = FIRST_BAND; band <= LAST_BAND; band++){
+        if (!GetAutoCalResult(band)->inSession) continue;
+        EXPECT_NE(GetAutoCalResult(band)->failBits & AUTO_FAIL_REFLECTED_SLOPE, 0u) << bands[band].name;
     }
 }
 

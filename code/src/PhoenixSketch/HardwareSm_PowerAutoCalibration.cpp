@@ -469,7 +469,7 @@ static const char *PointName(const char *kind, float32_t drive_dB){
 #define AUTO_DIODE_METER_MIN_W          0.4f  // level 3: wattmeter points at least this strong are fitted
 #define AUTO_DIODE_RHO_MIN_W            1.0f  // standards: points with this much forward power give |Gamma|
 #define AUTO_DIODE_REFLECTED_RMS_MAX_DB 0.5f  // scatter of a standard's |Gamma| over its sweep
-#define AUTO_DIODE_SCALE_MAX_DB         3.0f  // reflected coupling this far from the forward
+#define AUTO_DIODE_SCALE_MAX_DB         8.0f  // reflected coupling this far from the forward (bench: 0 dB on 160 m to 6.7 dB on 6 m)
 #define AUTO_DIODE_LEAK_MAX             0.1f  // a leak above this is under 20 dB directivity
 #define AUTO_DIODE_COUPLING_MAX_DB      3.0f  // level 2/3: forward coupling this far from 20 dB
 #define AUTO_DIODE_COUPLING_MAX_HI_DB   4.0f  // above 20 m

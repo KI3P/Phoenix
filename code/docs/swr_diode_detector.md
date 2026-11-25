@@ -108,7 +108,7 @@ not make the PA oscillate, so the open/short oscillation checks are not run.
 
 A band passes when: its forward fit is within 0.3 dB rms and 0.6 dB worst (level 3), the
 repeat within 0.2 dB, the coupling within 3 dB of 20 dB (4 dB above 20 m), each
-standard's |Γ| within 0.5 dB rms over its sweep, the reflected coupling within 3 dB of
+standard's |Γ| within 0.5 dB rms over its sweep, the reflected coupling within 8 dB of
 the forward, the leak below 0.1 (20 dB directivity), the load's SWR below 1.3 (1.5 above
 20 MHz), and a PA curve was fitted. Passed bands store their couplings, flags, date and PA
 curve; the shapes are stored if the band they were fitted on passed. A failed band keeps
@@ -120,7 +120,7 @@ its previous calibration.
 | --- | --- | --- |
 | Status | `pass`, or the first failure (short name, `+` if more); the right-hand pane lists them all | pass |
 | C_f | forward coupling, dB (level 1 keeps the stored one) | 17-23 (16-24 above 20 m) |
-| C_r | reflected coupling, dB, from the two resistors | within 3 dB of C_f |
+| C_r | reflected coupling, dB, from the two resistors | within 8 dB of C_f (it rises with frequency: about 0 dB on 160 m, 7 dB on 6 m on the bench radio) |
 | leak | the bridge's own \|Gamma\| (directivity) with a perfect load; sign: in phase or not with the resistors | below 0.1 in size |
 | scale | how much bigger the reflected detector reads than it should with C_r = C_f | 0.7-1.4 |
 | Psat, k, shp | the PA curve, P = Psat tanh((k x)^shp)^(1/shp) W, x the drive | Psat near the PA's full power |
