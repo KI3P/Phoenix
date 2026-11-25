@@ -1577,6 +1577,11 @@ void AutoCalEnter(void){
     savedFineTuneFreq_Hz = ED.fineTuneFreq_Hz[ED.activeVFO];
     savedModulation = ED.modulation[ED.activeVFO];
     memcpy(savedXAttenCW, ED.XAttenCW, sizeof(savedXAttenCW));
+#if defined(USE_ANALOG_SWR) && defined(ATU_PRESENT)
+    // The loads go on the bridge, not through the tuner's network. Leaving puts
+    // the stored setting back (UpdateRFHardwareState() in AutoCalExit()).
+    ATUBypassForCalibration();
+#endif
     Debug("Auto calibration: choose the level and press SELECT");
 }
 

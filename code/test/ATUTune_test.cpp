@@ -448,6 +448,57 @@ protected:
     }
 };
 
+#ifdef USE_ANALOG_SWR
+void AutoCalEnter(void);   // HardwareSm_PowerAutoCalibration.cpp, the AUTO state's entry
+void AutoCalExit(void);    // and exit actions
+
+TEST_F(ATUMemoryTest, PowerCalibrationBypassesTheNetworkAndPutsItBack) {
+    const uint32_t x20 = ATU_PACK(1, 0, 0, 0x21, 0x05);
+    const uint32_t x40 = ATU_PACK(1, 0, 1, 0x08, 0x02);
+    ATUMemoryStore(BAND_20M, 0, x20, 14200, 1.2f);
+    ATUMemoryStore(BAND_40M, 0, x40, 7100, 1.3f);
+    SetBand(BAND_20M);
+    ASSERT_EQ(GetATURegisterState(), x20);
+    AutoCalEnter();
+    EXPECT_EQ(GetATURegisterState(), ATU_PACKED_BYPASS) << "the loads go on the bridge";
+    SetBand(BAND_40M);                          // the calibration steps through the bands
+    EXPECT_EQ(GetATURegisterState(), ATU_PACKED_BYPASS) << "no stored setting while it runs";
+    AutoCalExit();                              // back to 20 m
+    EXPECT_EQ(ED.currentBand[ED.activeVFO], BAND_20M);
+    EXPECT_EQ(GetATURegisterState(), x20) << "the stored setting goes back on";
+}
+
+// On the radio AUTO is entered from the power calibration screen, where the mode
+// state machine holds CALIBRATE_POWER_SPACE: T/R relay in TX, carrier off
+TEST_F(ATUMemoryTest, PowerCalibrationBypassesFromTheCalibrationScreen) {
+    const uint32_t x20 = ATU_PACK(1, 0, 0, 0x21, 0x05);
+    ATUMemoryStore(BAND_20M, 0, x20, 14200, 1.2f);
+    SetBand(BAND_20M);
+    ASSERT_EQ(GetATURegisterState(), x20);
+    ModeSm_dispatch_event(&modeSM, ModeSm_EventId_CALIBRATE_POWER);
+    ASSERT_EQ(modeSM.state_id, ModeSm_StateId_CALIBRATE_POWER_SPACE);
+    AutoCalEnter();
+    EXPECT_EQ(GetATURegisterState(), ATU_PACKED_BYPASS) << "the loads go on the bridge";
+    AutoCalExit();
+    ModeSm_dispatch_event(&modeSM, ModeSm_EventId_CALIBRATE_EXIT);
+    UpdateTuneState();
+    EXPECT_EQ(GetATURegisterState(), x20) << "the stored setting goes back on in receive";
+}
+
+TEST_F(ATUMemoryTest, PowerCalibrationLeavesTheRelaysAloneWhileKeyed) {
+    const uint32_t x20 = ATU_PACK(1, 0, 0, 0x21, 0x05);
+    ATUMemoryStore(BAND_20M, 0, x20, 14200, 1.2f);
+    SetBand(BAND_20M);
+    ModeSm_dispatch_event(&modeSM, ModeSm_EventId_CALIBRATE_POWER);
+    ModeSm_dispatch_event(&modeSM, ModeSm_EventId_PTT_PRESSED);
+    ASSERT_EQ(modeSM.state_id, ModeSm_StateId_CALIBRATE_POWER_MARK);
+    ATUBypassForCalibration();
+    EXPECT_EQ(GetATURegisterState(), x20) << "no relay switching with the carrier on";
+    ModeSm_dispatch_event(&modeSM, ModeSm_EventId_PTT_RELEASED);
+    ModeSm_dispatch_event(&modeSM, ModeSm_EventId_CALIBRATE_EXIT);
+}
+#endif
+
 TEST_F(ATUMemoryTest, StoreGetForget) {
     uint32_t s; int32_t f; float swr;
     EXPECT_FALSE(ATUMemoryGet(BAND_20M, 0, &s, &f, &swr));

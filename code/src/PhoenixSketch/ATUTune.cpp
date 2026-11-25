@@ -226,6 +226,17 @@ bool ATUApplyForAntenna(int32_t band, int32_t antenna){
     return true;
 }
 
+#ifdef USE_ANALOG_SWR
+void ATUBypassForCalibration(void){
+    // The power calibration screen holds the T/R relay in TX with the carrier off
+    // (RFCWSpace), as the tuner does between its readings: safe to switch the relays
+    if (!BoardPresent()) return;
+    if (!ATUChangeAllowed() && (GetRFHardwareState() != RFCWSpace)) return;
+    SetATUPacked(ATUBypassFor(ATUCurrentAntenna()));
+    ForgetApplied();      // so the stored setting goes back on afterwards
+}
+#endif
+
 void ATUApplyStoredIfChanged(int32_t band, int32_t antenna){
     if ((band == appliedBand) && (antenna == appliedAntenna)) return;
     // Busy: leave appliedBand/appliedAntenna alone, so a later call applies

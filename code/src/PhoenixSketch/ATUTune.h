@@ -233,6 +233,19 @@ bool ATUApplyForAntenna(int32_t band, int32_t antenna);
  */
 void ATUApplyStoredIfChanged(int32_t band, int32_t antenna);
 
+#ifdef USE_ANALOG_SWR
+/**
+ * @brief Bypass the network for the automatic power and SWR calibration
+ *
+ * The calibration's loads must be on the bridge itself, not seen through an L/C
+ * network tuned for an antenna. Called on entering the calibration, from the power
+ * calibration screen (carrier off, T/R relay in TX) or in receive; refused while keyed.
+ * While it runs ATUApplyStoredIfChanged() does nothing; afterwards it puts the
+ * stored setting back, as this forgets the band and antenna last applied.
+ */
+void ATUBypassForCalibration(void);
+#endif
+
 /**
  * @brief Enable or bypass the ATU on an antenna (saved), applied at once if it is the
  *        current antenna
