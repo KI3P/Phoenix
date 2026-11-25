@@ -293,6 +293,9 @@ static void DrawAutoPromptPane(void){
     key += 0x9E3779B9u * autoCal.resultsVersion;
     key += 0x85EBCA6Bu * (uint32_t)(GetPowerIncrement() * 1000.0f) + 0xC2B2AE35u * GetPowerUnit();
     key += 0x27D4EB2Fu * (uint32_t)(AutoTransmitFrequency_Hz() / 100);
+#ifdef USE_ANALOG_SWR
+    key += 0x165667B1u * autoCal.bandMask;
+#endif
     if ((key != oldPromptKey) || (oldPromptPower != GetMeasuredPower()))
         PaneAutoPrompt.stale = true;
     oldPromptKey = key;
@@ -312,8 +315,23 @@ static void DrawAutoPromptPane(void){
             sprintf(buff, "Level: %u  (volume encoder)", autoCal.level);
             PrintAt(x, y, buff, RA8875_YELLOW); y += line;
 #ifdef USE_ANALOG_SWR
-            // The diode bridge has no L44 setting; its standards are two resistors
-            y += line;
+            // The diode bridge has no L44 setting; the filter encoder chooses the
+            // bands instead. Its standards are two resistors.
+            {
+                uint32_t m = autoCal.bandMask;
+                uint32_t n = 0;
+                int32_t one = -1;
+                for (int32_t band = FIRST_BAND; band <= LAST_BAND; band++){
+                    if (m & (1u << band)){ n++; one = band; }
+                }
+                if (n == 1)
+                    sprintf(buff, "Bands: %s  (filter encoder)", bands[one].name);
+                else if (n == (uint32_t)(BAND_6M - BAND_160M + 1))
+                    sprintf(buff, "Bands: all  (filter encoder)");
+                else
+                    sprintf(buff, "Bands: the %lu that failed", (unsigned long)n);
+                PrintAt(x, y, buff, RA8875_YELLOW); y += 2*line;
+            }
             sprintf(buff, "   and the %.1f and %.1f Ohm loads.", ED.SWRDiode_StdOhms[0], ED.SWRDiode_StdOhms[1]);
             if (autoCal.level == 1){
                 PrintAt(x, y, "1: no wattmeter. Needs a 50 Ohm"); y += line;

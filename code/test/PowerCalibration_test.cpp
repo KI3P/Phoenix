@@ -3632,4 +3632,47 @@ TEST_F(PowerCalAutoDiodeTest, TheLoadLeftOnForTheLowStandardFailsTheBand){
         EXPECT_FLOAT_EQ(ED.SWRDiode_Coupling_dB[band][1], savedCoupling[band][1])
             << bands[band].name << ": a failed band keeps its calibration";
 }
+
+TEST_F(PowerCalAutoDiodeTest, TheFilterEncoderChoosesAllBandsOrOne){
+    const uint32_t all = ((1u << (BAND_6M + 1)) - 1) & ~((1u << BAND_160M) - 1);
+    StartPowerAutoCal();
+    ASSERT_EQ(powerSM.state_id, PowerCalSm_StateId_SETUP);
+    EXPECT_EQ(autoCal.bandMask, all) << "a session starts on all bands";
+    ChangeAutoCalBands(+1);
+    EXPECT_EQ(autoCal.bandMask, 1u << BAND_160M);
+    ChangeAutoCalBands(+5);
+    EXPECT_EQ(autoCal.bandMask, 1u << BAND_20M);
+    ChangeAutoCalBands(+100);
+    EXPECT_EQ(autoCal.bandMask, 1u << BAND_6M) << "stops at 6 m";
+    ChangeAutoCalBands(-100);
+    EXPECT_EQ(autoCal.bandMask, all) << "stops at all";
+    // A retry's set of failed bands: the encoder leaves it for the choices
+    autoCal.bandMask = (1u << BAND_40M) | (1u << BAND_20M);
+    ChangeAutoCalBands(-1);
+    EXPECT_EQ(autoCal.bandMask, all);
+    // Only on the setup screen
+    Select();
+    ASSERT_EQ(powerSM.state_id, PowerCalSm_StateId_PROMPT);
+    ChangeAutoCalBands(+1);
+    EXPECT_EQ(autoCal.bandMask, all);
+}
+
+TEST_F(PowerCalAutoDiodeTest, OneBandLevel3FitsEverythingOnThatBand){
+    EnterAuto(3);
+    autoCal.bandMask = 1u << BAND_160M;     // then turn to 40 m as the operator would
+    ChangeAutoCalBands(BAND_40M - BAND_160M);
+    ASSERT_EQ(autoCal.bandMask, 1u << BAND_40M);
+    DRunSession();
+    EXPECT_EQ(meterEntries, 8u) << "8 wattmeter points, one band";
+    EXPECT_EQ(GetAutoCalResult(BAND_40M)->failBits, 0u);
+    EXPECT_FALSE(GetAutoCalResult(BAND_20M)->inSession);
+    Accept();
+    EXPECT_EQ(ED.SWRDiode_CalFlags[BAND_40M], SWRDIODE_CAL_FWD | SWRDIODE_CAL_REF);
+    EXPECT_EQ(ED.SWRDiode_CalFlags[BAND_20M], savedFlags[BAND_20M]) << "20 m untouched";
+    EXPECT_FLOAT_EQ(ED.SWRDiode_Coupling_dB[BAND_20M][0], savedCoupling[BAND_20M][0]);
+    // The shapes were fitted on 40 m, as 20 m was not in the session
+    for (float32_t P : {0.5f, 2.0f, 10.0f})
+        EXPECT_NEAR(ForwardError_dB(BAND_40M, P), 0.0f, 0.15f) << P << " W";
+    EXPECT_NEAR(StoredGamma(BAND_40M, 1.0f / 3.0f), 1.0f / 3.0f, 0.01f);
+}
 #endif // USE_ANALOG_SWR

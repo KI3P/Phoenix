@@ -1392,15 +1392,24 @@ void ConsumeInterrupt(void){
                 case (iFILTER_INCREASE):{
                     // On the automatic calibration's setup screen the filter
                     // encoder sets the L44 turns; elsewhere the measured power
+                    // (diode bridge: the bands instead, it has no L44)
                     if (powerSM.state_id == PowerCalSm_StateId_SETUP)
+#ifdef USE_ANALOG_SWR
+                        ChangeAutoCalBands(+1);
+#else
                         ChangeAutoCalTurns(+1);
+#endif
                     else
                         IncrementCalibrationPower();
                     break;
                 }
                 case (iFILTER_DECREASE):{
                     if (powerSM.state_id == PowerCalSm_StateId_SETUP)
+#ifdef USE_ANALOG_SWR
+                        ChangeAutoCalBands(-1);
+#else
                         ChangeAutoCalTurns(-1);
+#endif
                     else
                         DecrementCalibrationPower();
                     break;

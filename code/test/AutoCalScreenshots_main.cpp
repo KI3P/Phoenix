@@ -129,8 +129,12 @@ static void RunSession(void){
     if (level == 1) Shot("setup-default");
     while (autoCal.level > level) Turn(iVOLUME_DECREASE);
     while (autoCal.level < level) Turn(iVOLUME_INCREASE);
+#ifdef USE_ANALOG_SWR
+    ED.SWR_CouplerTurns = RADIO2_TURNS;     // the filter encoder chooses bands here
+#else
     while (ED.SWR_CouplerTurns < RADIO2_TURNS) Turn(iFILTER_INCREASE);
     while (ED.SWR_CouplerTurns > RADIO2_TURNS) Turn(iFILTER_DECREASE);
+#endif
     // The 0.01 W wattmeter step for the level 2 entries
     if (level == 2) Press(15);
     Shot("setup");

@@ -1511,6 +1511,27 @@ void ChangeAutoCalTurns(int32_t delta){
     ED.SWR_CouplerTurns = (uint8_t)turns;
 }
 
+#ifdef USE_ANALOG_SWR
+/**
+ * @brief Choose the session's bands on the setup screen: all, or one
+ * @param delta encoder steps; the choices run all bands, 160 m, 80 m, ... 6 m
+ * @note A retry's set of failed bands counts as "all" when the encoder moves
+ */
+void ChangeAutoCalBands(int32_t delta){
+    if (powerSM.state_id != PowerCalSm_StateId_SETUP)
+        return;
+    int32_t choice = 0;                         // 0 all, otherwise 1 + the band
+    for (int32_t band = BAND_160M; band <= BAND_6M; band++){
+        if (autoCal.bandMask == (1u << band))
+            choice = 1 + band;
+    }
+    choice += delta;
+    if (choice < 0) choice = 0;
+    if (choice > 1 + BAND_6M) choice = 1 + BAND_6M;
+    autoCal.bandMask = (choice == 0) ? AUTO_DEFAULT_BAND_MASK : (1u << (choice - 1));
+}
+#endif
+
 /**
  * @brief Guard: the automatic calibration runs with the 20 W PA only
  */

@@ -73,7 +73,11 @@ couplings, 25.7 Ω and 90.8 Ω.
 
 ## 4. Calibration
 
-Menu → Calibration → Power, button 1 (AUTO), level on the volume encoder. The session
+Menu → Calibration → Power, button 1 (AUTO), level on the volume encoder. The filter
+encoder chooses the bands: all of them (160 m to 6 m, the default each time AUTO opens)
+or any one band. (With the log amps it sets the L44 turns; the diode bridge has none.)
+A retry of the failed bands shows as "the N that failed" until the encoder is turned.
+With one band and level 3, the detector shapes are fitted on that band. The session
 is the log-amp one with the diode model in its fits:
 
 | Step | Connector | What it gives |

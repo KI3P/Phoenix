@@ -464,8 +464,12 @@ static void PowerCalibration(void){
     if (!InPowerState(PowerCalSm_StateId_SETUP)) Abort("button 1 did not open the automatic setup");
     Settle();
     while (autoCal.level > 1) Turn(iVOLUME_DECREASE);
+#ifdef USE_ANALOG_SWR
+    ED.SWR_CouplerTurns = RADIO2_TURNS;     // the filter encoder chooses bands here
+#else
     while (ED.SWR_CouplerTurns < RADIO2_TURNS) Turn(iFILTER_INCREASE);
     while (ED.SWR_CouplerTurns > RADIO2_TURNS) Turn(iFILTER_DECREASE);
+#endif
     Press(MENU_OPTION_SELECT);
     if (!InPowerState(PowerCalSm_StateId_PROMPT)) Abort("no prompt for the load");
     simConnector = CONNECT_LOAD;

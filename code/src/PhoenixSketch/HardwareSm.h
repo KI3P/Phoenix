@@ -231,6 +231,9 @@ bool PowerCalAutoActive(void);
 void PowerCalAutoService(void);
 void ChangeAutoCalLevel(int32_t delta);
 void ChangeAutoCalTurns(int32_t delta);
+#ifdef USE_ANALOG_SWR
+void ChangeAutoCalBands(int32_t delta);
+#endif
 void SkipPowerCalStage(void);
 void RetryPowerCal(void);
 
