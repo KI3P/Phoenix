@@ -611,7 +611,12 @@ static void DrawPowerInstructionsPane(void){
     delta += lineD;
     tft.setCursor(x0, y0+delta);
     //Limits:("                                 ");
+#ifdef USE_ANALOG_SWR
+    // Buttons count from 0 (SELECT); say so where AUTO is started
+    tft.print("* Menu+ (button 1): AUTO pwr+SWR.");
+#else
     tft.print("* Button 1: automatic power+SWR.");
+#endif
 
     PanePowerInstructions.stale = false;
 }

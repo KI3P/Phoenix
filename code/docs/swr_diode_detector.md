@@ -73,7 +73,7 @@ couplings, 25.7 Ω and 90.8 Ω.
 
 ## 4. Calibration
 
-Menu → Calibration → Power, button 1 (AUTO), level on the volume encoder. The filter
+Menu → Calibration → Power, then Menu+ (button 1) for AUTO, level on the volume encoder. The filter
 encoder chooses the bands: all of them (160 m to 6 m, the default each time AUTO opens)
 or any one band. (With the log amps it sets the L44 turns; the diode bridge has none.)
 A retry of the failed bands shows as "the N that failed" until the encoder is turned.
@@ -85,6 +85,13 @@ is the log-amp one with the diode model in its fits:
 | Load | 50 Ω load (through the wattmeter at levels 2 and 3) | Level 2: each band's forward coupling from readings near 2 W and at full power. Level 3: 8 readings, full power down to 13 dB less, plus a repeat for drift; the forward detector's shape (`k`, `Is·RL`) fitted on 20 m (or the first band) with its coupling held at 20 dB, then every band's coupling. All levels: the PA curve and SSB gain. |
 | Low standard | the resistor below 50 Ω (25.7 Ω: Γ = −0.321, SWR 1.95) | swept by the SSB tone from 10 W down in 2 dB steps |
 | High standard | the resistor above 50 Ω (90.8 Ω: Γ = +0.290, SWR 1.82) | the same |
+
+Any two resistors will do, one below and one above 50 Ohm (5-45 and 55-300 Ohm).
+On each resistor's prompt the filter encoder sets its measured resistance (button 15
+steps 0.1 / 1 / 10 Ohm); the fits use it, and it is saved with the calibration. The
+ATU, if fitted, is bypassed for the whole session, so the loads are on the bridge
+itself; leaving puts the band's stored tuning back. Buttons are numbered from 0
+(SELECT is 0, ZOOM 3, HOME 17), and the screen gives each button's number.
 
 The standards give each band's reflected coupling and the bridge's leak (its
 directivity). With the couplings equal the radio measures `ρ = s·|Γ + d|` on each
@@ -106,6 +113,24 @@ the forward, the leak below 0.1 (20 dB directivity), the load's SWR below 1.3 (1
 20 MHz), and a PA curve was fitted. Passed bands store their couplings, flags, date and PA
 curve; the shapes are stored if the band they were fitted on passed. A failed band keeps
 its previous calibration.
+
+### Reading the results table
+
+| Column | Meaning | Good |
+| --- | --- | --- |
+| Status | `pass`, or the first failure (short name, `+` if more); the right-hand pane lists them all | pass |
+| C_f | forward coupling, dB (level 1 keeps the stored one) | 17-23 (16-24 above 20 m) |
+| C_r | reflected coupling, dB, from the two resistors | within 3 dB of C_f |
+| leak | the bridge's own \|Gamma\| (directivity) with a perfect load; sign: in phase or not with the resistors | below 0.1 in size |
+| scale | how much bigger the reflected detector reads than it should with C_r = C_f | 0.7-1.4 |
+| Psat, k, shp | the PA curve, P = Psat tanh((k x)^shp)^(1/shp) W, x the drive | Psat near the PA's full power |
+| S50 | SWR of the 50 Ohm load, read with this band's new calibration | below 1.3 (1.5 above 20 MHz) |
+
+Short failure names: `few rdg` too few readings, `fwd fit` forward fit, `fwd shp`
+forward detector shape, `drift`, `coupl` forward coupling far from 20 dB, `no stds`
+resistors missing, `ref fit` the resistors' readings scatter, `ref scl` reflected
+coupling far from forward, `leak` bridge leak too large, `S50` load SWR too high,
+`PA fit` the PA curve, `no load` 50 Ohm load missing.
 
 ## 5. CAT
 

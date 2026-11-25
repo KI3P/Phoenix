@@ -288,6 +288,181 @@ static void DrawAutoTablePane(void){
 
 static uint32_t oldPromptKey = 0;
 static float32_t oldPromptPower = -1;
+
+#ifdef USE_ANALOG_SWR
+// The prompt pane is 33 characters wide in the small font. Text past its right
+// edge wraps to the left of the screen, over the table, so every line fits.
+#define PROMPT_COLUMNS 33
+
+/**
+ * @brief One failure reason, after a 5-character band prefix, wrapped onto
+ *        indented lines so it stays in the pane
+ * @return The y of the next line
+ */
+static int16_t PrintReasonWrapped(int16_t x, int16_t y, int16_t line, int16_t last,
+                                  const char *bandName, const char *reason){
+    const int width = PROMPT_COLUMNS - 5;
+    char chunk[PROMPT_COLUMNS + 1];
+    bool first = true;
+    while (*reason && (y <= last)){
+        int n = (int)strlen(reason);
+        if (n > width){
+            n = width;
+            while ((n > 0) && (reason[n] != ' ')) n--;   // break at a space
+            if (n == 0) n = width;
+        }
+        snprintf(chunk, sizeof(chunk), "%-4s %.*s", first ? bandName : "", n, reason);
+        PrintAt(x, y, chunk, RA8875_RED); y += line;
+        reason += n;
+        while (*reason == ' ') reason++;
+        first = false;
+    }
+    return y;
+}
+
+/**
+ * @brief The prompt pane with the diode bridge: the bands and the two resistors,
+ *        and each button with its number (the front panel counts from 0)
+ */
+static void DrawAutoPromptDiode(const Pane *p, int16_t x, int16_t y, const int16_t line){
+    switch (powerSM.state_id){
+        case PowerCalSm_StateId_SETUP:{
+            sprintf(buff, "Level: %u  (volume encoder)", autoCal.level);
+            PrintAt(x, y, buff, RA8875_YELLOW); y += line;
+            {
+                uint32_t m = autoCal.bandMask;
+                uint32_t n = 0;
+                int32_t one = -1;
+                for (int32_t band = FIRST_BAND; band <= LAST_BAND; band++){
+                    if (m & (1u << band)){ n++; one = band; }
+                }
+                if (n == 1)
+                    sprintf(buff, "Bands: %s  (filter encoder)", bands[one].name);
+                else if (n == (uint32_t)(BAND_6M - BAND_160M + 1))
+                    sprintf(buff, "Bands: all  (filter encoder)");
+                else
+                    sprintf(buff, "Bands: the %lu that failed", (unsigned long)n);
+                PrintAt(x, y, buff, RA8875_YELLOW); y += 2*line;
+            }
+            if (autoCal.level == 1){
+                PrintAt(x, y, "1: no wattmeter. A 50 Ohm load,"); y += line;
+            } else if (autoCal.level == 2){
+                PrintAt(x, y, "2: wattmeter + 50 Ohm load, read"); y += line;
+                PrintAt(x, y, "   near 2 W and at full power,"); y += line;
+            } else {
+                PrintAt(x, y, "3: wattmeter + 50 Ohm load, read"); y += line;
+                PrintAt(x, y, "   8 times a band from full,"); y += line;
+            }
+            PrintAt(x, y, "   then a resistor below and one"); y += line;
+            PrintAt(x, y, "   above 50 Ohm. You enter each"); y += line;
+            PrintAt(x, y, "   one's measured value."); y += 2*line;
+            PrintAt(x, y, "Fit everything directly on the"); y += line;
+            PrintAt(x, y, "antenna connector: no cables."); y += 2*line;
+            PrintAt(x, y, "Buttons are numbered from 0."); y += line;
+            PrintAt(x, y, "SELECT (button 0) starts,"); y += line;
+            PrintAt(x, y, "ZOOM (button 3) cancels."); y += line;
+            break;
+        }
+        case PowerCalSm_StateId_PROMPT:{
+            if (AutoCalEditingStandard()){
+                // The resistor's measured value, before it is swept
+                PrintAt(x, y, autoCal.stage == AUTO_STAGE_OPEN ?
+                        "Fit the resistor below 50 Ohm" : "Fit the resistor above 50 Ohm"); y += line;
+                PrintAt(x, y, "on the antenna connector."); y += 2*line;
+                PrintAt(x, y, "Its measured resistance:"); y += line;
+                sprintf(buff, "%.1f Ohm", ED.SWRDiode_StdOhms[autoCal.stage == AUTO_STAGE_OPEN ? 0 : 1]);
+                tft.setFontScale((enum RA8875tsize)1);
+                PrintAt(x, y, buff, RA8875_YELLOW); y += 2*line;
+                tft.setFontScale((enum RA8875tsize)0);
+                PrintAt(x, y, "Filter encoder sets it."); y += line;
+                sprintf(buff, "Step %g Ohm: button 15", (double)AutoCalStandardStep_Ohm());
+                PrintAt(x, y, buff); y += 2*line;
+                PrintAt(x, y, "Then press SELECT (button 0)."); y += line;
+                break;
+            }
+            PrintAt(x, y, "Fit on the antenna connector:"); y += line;
+            PrintAt(x, y, StandardName(), RA8875_YELLOW); y += 2*line;
+            PrintAt(x, y, "then press SELECT (button 0)."); y += 2*line;
+            if ((autoCal.level == 1) && (autoCal.stage == AUTO_STAGE_LOAD)){
+                PrintAt(x, y, "Button 12 skips the load: SWR"); y += line;
+                PrintAt(x, y, "only, power calibration kept."); y += line;
+            }
+            break;
+        }
+        case PowerCalSm_StateId_METER_ENTRY:{
+            sprintf(buff, "Wattmeter at %.4f MHz", (double)AutoTransmitFrequency_Hz() / 1e6);
+            PrintAt(x, y, buff, RA8875_YELLOW); y += line;
+            PrintAt(x, y, "Read the wattmeter. Turn the"); y += line;
+            PrintAt(x, y, "filter encoder until this shows"); y += line;
+            PrintAt(x, y, "the same, then SELECT (button 0)."); y += 2*line;
+            PrintAt(x, y, "Measured:"); y += line;
+            if (GetPowerUnit())
+                sprintf(buff, "%.2f W", GetMeasuredPower());
+            else
+                sprintf(buff, "%.1f dBm", GetMeasuredPower());
+            tft.setFontScale((enum RA8875tsize)1);
+            PrintAt(x, y, buff, RA8875_YELLOW); y += 2*line;
+            tft.setFontScale((enum RA8875tsize)0);
+            if (GetPowerUnit())
+                sprintf(buff, "Step: %g W", (double)GetPowerIncrement());
+            else
+                sprintf(buff, "Step: %g dB", (double)GetPowerIncrement());
+            PrintAt(x, y, buff); y += line;
+            PrintAt(x, y, "Button 14: W/dBm  15: step"); y += line;
+            sprintf(buff, "Unkeys after %lu s.", (unsigned long)(powerSM.vars.meterTimeout_ms / 1000));
+            PrintAt(x, y, buff); y += line;
+            break;
+        }
+        case PowerCalSm_StateId_METER_PAUSED:{
+            sprintf(buff, "No reading for %lu s: unkeyed.", (unsigned long)(powerSM.vars.meterTimeout_ms / 1000));
+            PrintAt(x, y, buff, RA8875_YELLOW); y += 2*line;
+            PrintAt(x, y, "SELECT (button 0) keys again."); y += line;
+            break;
+        }
+        case PowerCalSm_StateId_FIT_ALL:{
+            PrintAt(x, y, "Fitting and checking..."); y += line;
+            break;
+        }
+        case PowerCalSm_StateId_REVIEW:{
+            PrintAt(x, y, "SELECT (button 0) stores the"); y += line;
+            PrintAt(x, y, "bands that passed. The others"); y += line;
+            PrintAt(x, y, "keep their previous calibration."); y += 2*line;
+            if (autoCal.failedMask){
+                PrintAt(x, y, "Button 14 repeats the session", RA8875_YELLOW); y += line;
+                PrintAt(x, y, "for the failed bands.", RA8875_YELLOW); y += 2*line;
+            }
+            PrintAt(x, y, "ZOOM (button 3) discards all."); y += 2*line;
+            // Why each band failed, as far as the pane goes
+            const int16_t last = p->y0 + p->height - line;
+            for (int32_t band = BAND_160M; band <= BAND_6M; band++){
+                const AutoCalBandResult *r = GetAutoCalResult(band);
+                if (!r->inSession || !r->checked || !r->failBits) continue;
+                for (uint32_t k = 0; k < AUTO_FAIL_BIT_COUNT; k++){
+                    if (!(r->failBits & (1u << k))) continue;
+                    if (y > last) break;
+                    y = PrintReasonWrapped(x, y, line, last, bands[band].name, AutoCalFailName(k, false));
+                }
+            }
+            break;
+        }
+        case PowerCalSm_StateId_DONE:{
+            PrintAt(x, y, "Calibration stored.", RA8875_GREEN); y += 2*line;
+            PrintAt(x, y, "HOME (button 17) leaves the"); y += line;
+            PrintAt(x, y, "calibration."); y += line;
+            PrintAt(x, y, "ZOOM (button 3) returns to the"); y += line;
+            PrintAt(x, y, "manual power calibration."); y += line;
+            break;
+        }
+        default:{
+            PrintAt(x, y, "Measuring: leave the connector"); y += line;
+            PrintAt(x, y, "alone."); y += 2*line;
+            PrintAt(x, y, "ZOOM (button 3) aborts, unkeys."); y += line;
+            break;
+        }
+    }
+}
+#endif
+
 /**
  * @brief What the operator should do now
  */
@@ -316,43 +491,13 @@ static void DrawAutoPromptPane(void){
     int16_t x = p->x0;
     int16_t y = p->y0 + 45;
     const int16_t line = 20;
+#ifdef USE_ANALOG_SWR
+    DrawAutoPromptDiode(p, x, y, line);
+#else
     switch (powerSM.state_id){
         case PowerCalSm_StateId_SETUP:{
             sprintf(buff, "Level: %u  (volume encoder)", autoCal.level);
             PrintAt(x, y, buff, RA8875_YELLOW); y += line;
-#ifdef USE_ANALOG_SWR
-            // The diode bridge has no L44 setting; the filter encoder chooses the
-            // bands instead. Its standards are two resistors.
-            {
-                uint32_t m = autoCal.bandMask;
-                uint32_t n = 0;
-                int32_t one = -1;
-                for (int32_t band = FIRST_BAND; band <= LAST_BAND; band++){
-                    if (m & (1u << band)){ n++; one = band; }
-                }
-                if (n == 1)
-                    sprintf(buff, "Bands: %s  (filter encoder)", bands[one].name);
-                else if (n == (uint32_t)(BAND_6M - BAND_160M + 1))
-                    sprintf(buff, "Bands: all  (filter encoder)");
-                else
-                    sprintf(buff, "Bands: the %lu that failed", (unsigned long)n);
-                PrintAt(x, y, buff, RA8875_YELLOW); y += 2*line;
-            }
-            sprintf(buff, "   and the %.1f and %.1f Ohm loads.", ED.SWRDiode_StdOhms[0], ED.SWRDiode_StdOhms[1]);
-            if (autoCal.level == 1){
-                PrintAt(x, y, "1: no wattmeter. Needs a 50 Ohm"); y += line;
-                PrintAt(x, y, "   load"); y += line;
-                PrintAt(x, y, buff); y += line;
-            } else if (autoCal.level == 2){
-                PrintAt(x, y, "2: two wattmeter readings a band,"); y += line;
-                PrintAt(x, y, "   near 2 W and at full power,"); y += line;
-                PrintAt(x, y, buff); y += line;
-            } else {
-                PrintAt(x, y, "3: 8 wattmeter readings a band,"); y += line;
-                PrintAt(x, y, "   full power down to 13 dB less,"); y += line;
-                PrintAt(x, y, buff); y += line;
-            }
-#else
             sprintf(buff, "L44 turns: %u  (filter encoder)", ED.SWR_CouplerTurns);
             PrintAt(x, y, buff, RA8875_YELLOW); y += 2*line;
             if (autoCal.level == 1){
@@ -366,7 +511,6 @@ static void DrawAutoPromptPane(void){
                 PrintAt(x, y, "3: 8 wattmeter readings a band,"); y += line;
                 PrintAt(x, y, "   then open and short."); y += line;
             }
-#endif
             y += line;
             PrintAt(x, y, "Fit everything directly on the"); y += line;
             PrintAt(x, y, "antenna connector: no cables."); y += 2*line;
@@ -374,24 +518,6 @@ static void DrawAutoPromptPane(void){
             break;
         }
         case PowerCalSm_StateId_PROMPT:{
-#ifdef USE_ANALOG_SWR
-            if (AutoCalEditingStandard()){
-                // The resistor's measured value, before it is swept
-                PrintAt(x, y, autoCal.stage == AUTO_STAGE_OPEN ?
-                        "Fit the resistor below 50 Ohm" : "Fit the resistor above 50 Ohm"); y += line;
-                PrintAt(x, y, "on the antenna connector."); y += 2*line;
-                PrintAt(x, y, "Its measured resistance:"); y += line;
-                sprintf(buff, "%.1f Ohm", ED.SWRDiode_StdOhms[autoCal.stage == AUTO_STAGE_OPEN ? 0 : 1]);
-                tft.setFontScale((enum RA8875tsize)1);
-                PrintAt(x, y, buff, RA8875_YELLOW); y += 2*line;
-                tft.setFontScale((enum RA8875tsize)0);
-                PrintAt(x, y, "Filter encoder sets it."); y += line;
-                sprintf(buff, "Step %g Ohm: button 15", (double)AutoCalStandardStep_Ohm());
-                PrintAt(x, y, buff); y += 2*line;
-                PrintAt(x, y, "Then press SELECT."); y += line;
-                break;
-            }
-#endif
             PrintAt(x, y, "Fit on the antenna connector:"); y += line;
             PrintAt(x, y, StandardName(), RA8875_YELLOW); y += 2*line;
             PrintAt(x, y, "then press SELECT."); y += 2*line;
@@ -473,6 +599,7 @@ static void DrawAutoPromptPane(void){
             break;
         }
     }
+#endif
     PaneAutoPrompt.stale = false;
 }
 
