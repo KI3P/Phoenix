@@ -97,7 +97,7 @@ public:
 
 private:
     // Test instrumentation - see RA8875ClearPrintLog() below
-    void recordPrint();
+    void recordPrint(uint16_t length = 0);
 
     uint8_t _cs;
     uint8_t _rst;
@@ -116,6 +116,7 @@ struct RA8875PrintRecord {
     uint16_t y;
     bool customFont;
     uint8_t fontScale;
+    uint16_t length;      // characters, for print(const char*); 0 for the others
 };
 void RA8875ClearPrintLog();
 unsigned RA8875PrintLogSize();

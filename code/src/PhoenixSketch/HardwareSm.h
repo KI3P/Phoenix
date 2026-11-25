@@ -157,7 +157,12 @@ extern AutoCalSession autoCal;
 #define AUTO_FAIL_S50            (1u << 9)  // the load's SWR too high
 #define AUTO_FAIL_PA_CURVE       (1u << 10) // the PA curve or SSB gain could not be fitted
 #define AUTO_FAIL_NO_LOAD        (1u << 11) // a load point reflected everything: the 50 Ohm load was not fitted
+#ifdef USE_ANALOG_SWR
+#define AUTO_FAIL_UNSTEADY       (1u << 12) // a point's readings swung: the PA unstable into the load, unkeyed
+#define AUTO_FAIL_BIT_COUNT      13         // number of AUTO_FAIL_* bits
+#else
 #define AUTO_FAIL_BIT_COUNT      12         // number of AUTO_FAIL_* bits
+#endif
 
 /** Results of one band in the automatic calibration */
 struct AutoCalBandResult {

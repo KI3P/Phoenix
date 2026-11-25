@@ -3,6 +3,7 @@
 #include "SDT.h"
 #include "SWRTestMode.h"
 #include "PowerCalSm.h"
+#include "RA8875.h"   // for the mock display's print log
 
 #include <thread>
 #include <chrono>
@@ -3466,6 +3467,8 @@ protected:
         float32_t Psat_mW = 12000.0f, k = 6.0f;   // about 12 W at 0 dB
         float32_t ssbGainFor3W_dB = 1.0f;
         float32_t zero_mV = 2.0f * 3300.0f / 4096.0f;
+        int32_t unsteadyBand = -1;        // the PA swings on this band...
+        int32_t unsteadyStage = -1;       // ...into this standard (AUTO_STAGE_*)
         float32_t couplingF(int32_t band) const { return 19.6f + 0.1f * band; }
         float32_t reflectedMinusForward_dB = 0.6f;
         float32_t couplingR(int32_t band) const { return couplingF(band) + reflectedMinusForward_dB; }
@@ -3524,8 +3527,11 @@ protected:
         if ((powerSM.state_id == PowerCalSm_StateId_COLLECT) && !autoCal.servicePending){
             float32_t vf, vr;
             diode.Pins(autoCal.band, diode.ForwardPower_W(), diode.SeenGamma(), &vf, &vr);
-            for (int k = 0; k < 10; k++)
-                AccumulateSWRBridgeStats(vf, vr);
+            bool swings = (autoCal.band == diode.unsteadyBand) && ((int32_t)autoCal.stage == diode.unsteadyStage);
+            for (int k = 0; k < 10; k++){
+                float32_t swing = swings ? ((k & 1) ? 0.6f : 1.4f) : 1.0f;   // 40 % either way
+                AccumulateSWRBridgeStats(vf * swing, vr * swing);
+            }
         }
     }
     bool DRunUntil(PowerCalSm_StateId target, uint32_t maxTicks = 5000){
@@ -3537,7 +3543,10 @@ protected:
                 SetMeasuredPower(diode.ForwardPower_W());
                 Select();
             } else {
+                PowerCalSm_StateId last = powerSM.state_id;
                 DTick();
+                if ((powerSM.state_id != last) && (powerSM.state_id == PowerCalSm_StateId_COLLECT))
+                    collects[autoCal.stage]++;
             }
         }
         return powerSM.state_id == target;
@@ -3763,6 +3772,58 @@ TEST_F(PowerCalAutoDiodeTest, AReflectedCouplingElevenDbFromTheForwardFails){
         if (!GetAutoCalResult(band)->inSession) continue;
         EXPECT_NE(GetAutoCalResult(band)->failBits & AUTO_FAIL_REFLECTED_SLOPE, 0u) << bands[band].name;
     }
+}
+
+// 10 m into resistors on long leads, 2026-11-25: the readings swung 35-40 % and
+// a manual key-down there locked the radio up
+TEST_F(PowerCalAutoDiodeTest, AnUnsteadyPointUnkeysAndFailsTheBand){
+    diode.unsteadyBand = BAND_40M;
+    diode.unsteadyStage = AUTO_STAGE_OPEN;
+    EnterAuto(1);
+    DRunSession();
+    EXPECT_NE(GetAutoCalResult(BAND_40M)->failBits & AUTO_FAIL_UNSTEADY, 0u);
+    uint32_t inSession = 0;
+    for (int32_t band = FIRST_BAND; band <= LAST_BAND; band++){
+        if (!GetAutoCalResult(band)->inSession) continue;
+        inSession++;
+        if (band != BAND_40M)
+            EXPECT_EQ(GetAutoCalResult(band)->failBits, 0u) << bands[band].name;
+    }
+    EXPECT_EQ(collects[AUTO_STAGE_OPEN], inSession * 4u - 3u) << "40 m's low resistor stops after its first point";
+    EXPECT_EQ(collects[AUTO_STAGE_SHORT], inSession * 4u) << "the next standard is tried again";
+    EXPECT_FALSE(autoCal.keyed);
+}
+
+TEST_F(PowerCalAutoDiodeTest, AnUnsteadyLoadPointFailsTheBand){
+    diode.unsteadyBand = BAND_20M;
+    diode.unsteadyStage = AUTO_STAGE_LOAD;
+    EnterAuto(1);
+    DRunSession();
+    EXPECT_NE(GetAutoCalResult(BAND_20M)->failBits & AUTO_FAIL_UNSTEADY, 0u);
+    EXPECT_EQ(GetAutoCalResult(BAND_40M)->failBits, 0u);
+}
+
+// IMG_7050/7051: the end of a long readings line was left between the readings
+// pane (to x 520) and the prompt pane (from x 530), which neither clears
+void DrawCalibratePowerAuto(void);
+TEST_F(PowerCalAutoDiodeTest, TheReadingsLineStaysInsideItsPane){
+    EnterAuto(1);
+    powerSM.state_id = PowerCalSm_StateId_COLLECT;
+    autoCal.band = BAND_20M;
+    autoCal.lastVf_mV = 3300.0f;  autoCal.lastVfSD_mV = 1650.0f;   // the widest numbers
+    autoCal.lastVr_mV = 3300.0f;  autoCal.lastVrSD_mV = 1650.0f;
+    autoCal.lastN = 1000;
+    uiSM.vars.clearScreen = true;
+    RA8875ClearPrintLog();
+    DrawCalibratePowerAuto();
+    unsigned found = 0;
+    for (unsigned i = 0; i < RA8875PrintLogSize(); i++){
+        RA8875PrintRecord r = RA8875PrintLogEntry(i);
+        if (r.y != 125) continue;                 // the readings pane's line
+        found++;
+        EXPECT_LE(r.x + 8u * r.length, 520u) << r.length << " characters";
+    }
+    EXPECT_EQ(found, 1u);
 }
 
 TEST_F(PowerCalAutoDiodeTest, ResistorValuesLeftWrongMisscaleTheReflected){

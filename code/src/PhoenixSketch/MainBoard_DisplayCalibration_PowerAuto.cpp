@@ -190,9 +190,17 @@ static void DrawAutoReadingsPane(void){
     const Pane *p = &PaneAutoReadings;
     StartPane(p);
     if (shown){
+#ifdef USE_ANALOG_SWR
+        // At most 63 characters (8 px) in the pane's 510 px: anything past it lands
+        // between this pane and the prompt pane, which neither clears
+        snprintf(buff, 64, "Last: Vf %.1f +/- %.1f  Vr %.1f +/- %.1f mV  n %lu",
+                 autoCal.lastVf_mV, autoCal.lastVfSD_mV, autoCal.lastVr_mV, autoCal.lastVrSD_mV,
+                 (unsigned long)autoCal.lastN);
+#else
         sprintf(buff, "Last point: Vf %.1f +/- %.1f mV   Vr %.1f +/- %.1f mV   n %lu",
                 autoCal.lastVf_mV, autoCal.lastVfSD_mV, autoCal.lastVr_mV, autoCal.lastVrSD_mV,
                 (unsigned long)autoCal.lastN);
+#endif
         PrintAt(p->x0, p->y0, buff, RA8875_LIGHT_GREY);
     }
     PaneAutoReadings.stale = false;

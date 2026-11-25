@@ -121,6 +121,9 @@ struct AutoBandData {
     uint32_t nShort;
     bool fewReadings;     // a point had fewer than AUTO_MIN_READINGS readings
     uint32_t noLoadPoints;// load points that reflected everything: no 50 Ohm load
+#ifdef USE_ANALOG_SWR
+    bool unsteady;        // a point's forward reading swung: the stage was stopped there
+#endif
 };
 
 // In RAM2 (DMAMEM), which is not cleared at start-up: AutoCalEnter() clears the
@@ -353,11 +356,11 @@ static void LogSkip(int32_t band, const char *stage, const char *what, const cha
 // Names of the AUTO_FAIL_* bits, short for the screen's table and long for the review and the log
 #ifdef USE_ANALOG_SWR
 static const char *failShort[] = {"few rdg", "fwd fit", "fwd shp", "drift", "coupl", "no stds",
-                                  "ref fit", "ref scl", "leak", "S50", "PA fit", "no load"};
+                                  "ref fit", "ref scl", "leak", "S50", "PA fit", "no load", "unstbl"};
 static const char *failLong[] = {"too few readings", "forward fit", "forward detector shape", "drift",
                                  "forward coupling far from 20 dB", "standards missing", "standards scatter",
                                  "reflected coupling far from forward", "bridge leak too large", "load SWR too high",
-                                 "PA curve fit", "50 Ohm load missing"};
+                                 "PA curve fit", "50 Ohm load missing", "unsteady: PA unstable, unkeyed"};
 #else
 static const char *failShort[] = {"few rdg", "fwd fit", "fwd slp", "drift", "L2 offs", "no refl",
                                   "ref fit", "ref slp", "gap", "S50", "PA fit", "no load"};
@@ -491,6 +494,8 @@ static const char *PointName(const char *kind, float32_t drive_dB){
 #define AUTO_DIODE_REFLECTED_RMS_MAX_DB 0.5f  // scatter of a standard's |Gamma| over its sweep
 #define AUTO_DIODE_SCALE_MAX_DB         8.0f  // reflected coupling this far from the forward (bench: 0 dB on 160 m to 6.7 dB on 6 m)
 #define AUTO_DIODE_LEAK_MAX             0.1f  // a leak above this is under 20 dB directivity
+#define AUTO_DIODE_STEADY_MAX_FRACTION  0.2f  // a point whose V_f spread is more than this of its mean...
+#define AUTO_DIODE_STEADY_MIN_MV        100.0f// ...and whose mean is at least this, is unsteady
 #define AUTO_DIODE_COUPLING_MAX_DB      3.0f  // level 2/3: forward coupling this far from 20 dB
 #define AUTO_DIODE_COUPLING_MAX_HI_DB   4.0f  // above 20 m
 
@@ -577,6 +582,21 @@ static void StorePoint(void){
                 p.n, autoCal.minReadings);
     }
 
+#ifdef USE_ANALOG_SWR
+    // A PA unstable into its load: the forward reading swings within the point
+    // (10 m into resistors on long leads, 2026-11-25: 35-40 %, then the radio
+    // locked up; a steady point is 2-4 %, 10 m on short leads 9 %). Unkey and
+    // leave the rest of this band's stage: the band fails
+    if ((p.vf >= AUTO_DIODE_STEADY_MIN_MV) && (p.vfSD > AUTO_DIODE_STEADY_MAX_FRACTION * p.vf)){
+        bd->unsteady = true;
+        autoCal.oscillation = true;
+        LogPoint("unsteady", &p);
+        LogSkip(band, stage, PointName(kind, p.drive_dB),
+                "unsteady: V_f's spread over its mean, the stage stops here (fraction)",
+                p.vfSD / p.vf, AUTO_DIODE_STEADY_MAX_FRACTION);
+        return;
+    }
+#endif
     if (autoCal.stage == AUTO_STAGE_LOAD){
         // An open, a short or a loose connector reflects everything: V_r then
         // reads like V_f, and the band's power curve would come from a mismatch
@@ -1078,6 +1098,8 @@ static void FitAndCheckAllDiode(void){
                  bd->noLoadPoints, 0);
         if (bd->fewReadings)
             Fail(AUTO_FAIL_FEW_READINGS, "a point had too few bridge readings (minimum)", 0, autoCal.minReadings);
+        if (bd->unsteady)
+            Fail(AUTO_FAIL_UNSTEADY, "a point's readings swung: the PA unstable into the load, unkeyed", 0, 0);
         float32_t couplingLimit = high ? AUTO_DIODE_COUPLING_MAX_HI_DB : AUTO_DIODE_COUPLING_MAX_DB;
         if ((autoCal.level >= 2) && loadRan && r->hasForward && (fabsf(r->level2Delta_dB) > couplingLimit))
             Fail(AUTO_FAIL_LEVEL2_OFFSET, "forward coupling minus 20 dB (dB)", r->level2Delta_dB, couplingLimit);

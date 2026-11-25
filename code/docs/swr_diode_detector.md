@@ -131,7 +131,9 @@ Short failure names: `few rdg` too few readings, `fwd fit` forward fit, `fwd shp
 forward detector shape, `drift`, `coupl` forward coupling far from 20 dB, `no stds`
 resistors missing, `ref fit` the resistors' readings scatter, `ref scl` reflected
 coupling far from forward, `leak` bridge leak too large, `S50` load SWR too high,
-`PA fit` the PA curve, `no load` 50 Ohm load missing.
+`PA fit` the PA curve, `no load` 50 Ohm load missing, `unstbl` a point's readings swung by
+more than 20 %: the PA was unstable into the load, so AUTO unkeyed at once and left the rest
+of that band's stage (on the bench: 10 m into resistors on long leads; keep the leads short).
 
 ## 5. CAT
 
