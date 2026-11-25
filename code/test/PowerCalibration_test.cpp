@@ -3454,6 +3454,7 @@ protected:
         float32_t leak = 0.02f;
         float32_t gamma50 = 0.01f;
         bool loadOnLowStage = false;      // the operator left the 50 Ohm load on for the low standard
+        float32_t lowOhm = 25.7f, highOhm = 90.8f;   // the standards' true resistances
         float32_t Psat_mW = 12000.0f, k = 6.0f;   // about 12 W at 0 dB
         float32_t ssbGainFor3W_dB = 1.0f;
         float32_t zero_mV = 2.0f * 3300.0f / 4096.0f;
@@ -3467,8 +3468,8 @@ protected:
         /** |Gamma| the reflected detector sees: the connector's, plus the leak */
         float32_t SeenGamma(void) const {
             float32_t g = gamma50;
-            if ((autoCal.stage == AUTO_STAGE_OPEN) && !loadOnLowStage) g = SWRDiodeResistorGamma(25.7f);
-            if (autoCal.stage == AUTO_STAGE_SHORT) g = SWRDiodeResistorGamma(90.8f);
+            if ((autoCal.stage == AUTO_STAGE_OPEN) && !loadOnLowStage) g = SWRDiodeResistorGamma(lowOhm);
+            if (autoCal.stage == AUTO_STAGE_SHORT) g = SWRDiodeResistorGamma(highOhm);
             return fabsf(g + leak);
         }
         /** The pins for a forward power and a seen |Gamma| on a band */
@@ -3480,12 +3481,13 @@ protected:
         }
     } diode;
 
-    float32_t savedK[2], savedIsRL[2], savedCoupling[NUMBER_OF_BANDS][2];
+    float32_t savedStd[2], savedK[2], savedIsRL[2], savedCoupling[NUMBER_OF_BANDS][2];
     uint8_t savedFlags[NUMBER_OF_BANDS];
     int32_t savedBand;
 
     void SetUp() override {
         PowerCalAutoTest::SetUp();
+        memcpy(savedStd, ED.SWRDiode_StdOhms, sizeof(savedStd));
         memcpy(savedK, ED.SWRDiode_k, sizeof(savedK));
         memcpy(savedIsRL, ED.SWRDiode_IsRL_V, sizeof(savedIsRL));
         memcpy(savedCoupling, ED.SWRDiode_Coupling_dB, sizeof(savedCoupling));
@@ -3498,6 +3500,7 @@ protected:
         for (int i = 0; i < 20; i++) SampleSWRBridgeZero();
     }
     void TearDown() override {
+        memcpy(ED.SWRDiode_StdOhms, savedStd, sizeof(savedStd));
         memcpy(ED.SWRDiode_k, savedK, sizeof(savedK));
         memcpy(ED.SWRDiode_IsRL_V, savedIsRL, sizeof(savedIsRL));
         memcpy(ED.SWRDiode_Coupling_dB, savedCoupling, sizeof(savedCoupling));
@@ -3674,5 +3677,69 @@ TEST_F(PowerCalAutoDiodeTest, OneBandLevel3FitsEverythingOnThatBand){
     for (float32_t P : {0.5f, 2.0f, 10.0f})
         EXPECT_NEAR(ForwardError_dB(BAND_40M, P), 0.0f, 0.15f) << P << " W";
     EXPECT_NEAR(StoredGamma(BAND_40M, 1.0f / 3.0f), 1.0f / 3.0f, 0.01f);
+}
+
+TEST_F(PowerCalAutoDiodeTest, EachResistorsValueIsEnteredAtItsPrompt){
+    diode.lowOhm = 22.0f;                       // not the stored 25.7 and 90.8
+    diode.highOhm = 100.0f;
+    EnterAuto(3);
+    ChangeAutoCalStandard(+5);
+    EXPECT_FLOAT_EQ(ED.SWRDiode_StdOhms[0], savedStd[0]) << "only on a resistor's prompt";
+    Select();                                   // SETUP -> PROMPT
+    EXPECT_FALSE(AutoCalEditingStandard()) << "the 50 Ohm load has no value to enter";
+    Select();
+    ASSERT_TRUE(DRunUntil(PowerCalSm_StateId_PROMPT));
+    ASSERT_TRUE(AutoCalEditingStandard());
+
+    // The low resistor: 25.7 -> 22.0, 1 Ohm steps then 0.1 Ohm steps
+    EXPECT_FLOAT_EQ(AutoCalStandardStep_Ohm(), 0.1f);
+    ChangeAutoCalStandardStep();
+    EXPECT_FLOAT_EQ(AutoCalStandardStep_Ohm(), 1.0f);
+    ChangeAutoCalStandard(-3);
+    ChangeAutoCalStandardStep();
+    EXPECT_FLOAT_EQ(AutoCalStandardStep_Ohm(), 10.0f);
+    ChangeAutoCalStandardStep();
+    EXPECT_FLOAT_EQ(AutoCalStandardStep_Ohm(), 0.1f) << "the steps go round";
+    ChangeAutoCalStandard(-7);
+    EXPECT_FLOAT_EQ(ED.SWRDiode_StdOhms[0], 22.0f);
+    ChangeAutoCalStandard(+1000);
+    EXPECT_FLOAT_EQ(ED.SWRDiode_StdOhms[0], 45.0f) << "stays below 50 Ohm";
+    ChangeAutoCalStandard(-230);
+    EXPECT_FLOAT_EQ(ED.SWRDiode_StdOhms[0], 22.0f);
+    EXPECT_FLOAT_EQ(ED.SWRDiode_StdOhms[1], savedStd[1]) << "the high one is untouched";
+    Select();
+    ASSERT_TRUE(DRunUntil(PowerCalSm_StateId_PROMPT));
+
+    // The high resistor: 90.8 -> 100.0
+    ChangeAutoCalStandardStep();
+    ChangeAutoCalStandard(+9);
+    ChangeAutoCalStandardStep();
+    ChangeAutoCalStandardStep();
+    ChangeAutoCalStandard(+2);
+    EXPECT_FLOAT_EQ(ED.SWRDiode_StdOhms[1], 100.0f);
+    ChangeAutoCalStandard(-1000);
+    EXPECT_FLOAT_EQ(ED.SWRDiode_StdOhms[1], 55.0f) << "stays above 50 Ohm";
+    ChangeAutoCalStandard(+450);
+    EXPECT_FLOAT_EQ(ED.SWRDiode_StdOhms[1], 100.0f);
+    Select();
+    ASSERT_TRUE(DRunUntil(PowerCalSm_StateId_REVIEW));
+    EXPECT_FALSE(AutoAnyFailed());
+    Accept();
+    for (int32_t band : {BAND_40M, BAND_20M}){
+        SCOPED_TRACE(bands[band].name);
+        EXPECT_NEAR(StoredGamma(band, 1.0f / 3.0f), 1.0f / 3.0f, 0.01f);
+        EXPECT_NEAR(StoredGamma(band, 0.1f), 0.1f, 0.005f);
+    }
+}
+
+TEST_F(PowerCalAutoDiodeTest, ResistorValuesLeftWrongMisscaleTheReflected){
+    // The same radio, but the operator keeps the stored 25.7 and 90.8
+    diode.lowOhm = 22.0f;
+    diode.highOhm = 100.0f;
+    EnterAuto(3);
+    DRunSession();
+    Accept();
+    EXPECT_GT(fabsf(StoredGamma(BAND_20M, 1.0f / 3.0f) - 1.0f / 3.0f), 0.03f)
+        << "why the values are asked for";
 }
 #endif // USE_ANALOG_SWR

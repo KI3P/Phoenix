@@ -124,6 +124,10 @@ static void DrawAutoStatusPane(void){
                    + 19u * (autoCal.keyed + 2u * (autoCal.level + 5u * (uint32_t)(autoCal.drive_dB * 4.0f + 200.0f))))));
     key += 0x9E3779B9u * autoCal.resultsVersion;
     key += 0x85EBCA6Bu * (uint32_t)(AutoTransmitFrequency_Hz() / 100) + 0xC2B2AE35u * autoCal.ssbMode;
+#ifdef USE_ANALOG_SWR
+    // The standard's name carries its resistance, which the operator sets
+    key += 0x2545F491u * (uint32_t)(ED.SWRDiode_StdOhms[0] * 10.0f + 4096.0f * ED.SWRDiode_StdOhms[1] * 10.0f);
+#endif
     if (key != oldStatusKey)
         PaneAutoStatus.stale = true;
     oldStatusKey = key;
@@ -295,6 +299,8 @@ static void DrawAutoPromptPane(void){
     key += 0x27D4EB2Fu * (uint32_t)(AutoTransmitFrequency_Hz() / 100);
 #ifdef USE_ANALOG_SWR
     key += 0x165667B1u * autoCal.bandMask;
+    key += 0x2545F491u * (uint32_t)(ED.SWRDiode_StdOhms[0] * 10.0f + 4096.0f * ED.SWRDiode_StdOhms[1] * 10.0f);
+    key += 0x9E3779B1u * (uint32_t)(AutoCalStandardStep_Ohm() * 10.0f);
 #endif
     if ((key != oldPromptKey) || (oldPromptPower != GetMeasuredPower()))
         PaneAutoPrompt.stale = true;
@@ -368,6 +374,24 @@ static void DrawAutoPromptPane(void){
             break;
         }
         case PowerCalSm_StateId_PROMPT:{
+#ifdef USE_ANALOG_SWR
+            if (AutoCalEditingStandard()){
+                // The resistor's measured value, before it is swept
+                PrintAt(x, y, autoCal.stage == AUTO_STAGE_OPEN ?
+                        "Fit the resistor below 50 Ohm" : "Fit the resistor above 50 Ohm"); y += line;
+                PrintAt(x, y, "on the antenna connector."); y += 2*line;
+                PrintAt(x, y, "Its measured resistance:"); y += line;
+                sprintf(buff, "%.1f Ohm", ED.SWRDiode_StdOhms[autoCal.stage == AUTO_STAGE_OPEN ? 0 : 1]);
+                tft.setFontScale((enum RA8875tsize)1);
+                PrintAt(x, y, buff, RA8875_YELLOW); y += 2*line;
+                tft.setFontScale((enum RA8875tsize)0);
+                PrintAt(x, y, "Filter encoder sets it."); y += line;
+                sprintf(buff, "Step %g Ohm: button 15", (double)AutoCalStandardStep_Ohm());
+                PrintAt(x, y, buff); y += 2*line;
+                PrintAt(x, y, "Then press SELECT."); y += line;
+                break;
+            }
+#endif
             PrintAt(x, y, "Fit on the antenna connector:"); y += line;
             PrintAt(x, y, StandardName(), RA8875_YELLOW); y += 2*line;
             PrintAt(x, y, "then press SELECT."); y += 2*line;

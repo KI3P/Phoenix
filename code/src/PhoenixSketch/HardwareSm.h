@@ -233,6 +233,10 @@ void ChangeAutoCalLevel(int32_t delta);
 void ChangeAutoCalTurns(int32_t delta);
 #ifdef USE_ANALOG_SWR
 void ChangeAutoCalBands(int32_t delta);
+bool AutoCalEditingStandard(void);
+void ChangeAutoCalStandard(int32_t delta);
+void ChangeAutoCalStandardStep(void);
+float32_t AutoCalStandardStep_Ohm(void);
 #endif
 void SkipPowerCalStage(void);
 void RetryPowerCal(void);

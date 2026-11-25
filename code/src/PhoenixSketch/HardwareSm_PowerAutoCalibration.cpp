@@ -1530,6 +1530,49 @@ void ChangeAutoCalBands(int32_t delta){
     if (choice > 1 + BAND_6M) choice = 1 + BAND_6M;
     autoCal.bandMask = (choice == 0) ? AUTO_DEFAULT_BAND_MASK : (1u << (choice - 1));
 }
+
+// The resistance entry's steps (button 15) and limits: one standard each side of 50 Ohm
+static const float32_t stdStep_Ohm[] = {0.1f, 1.0f, 10.0f};
+static uint32_t stdStepIndex = 0;
+static const float32_t stdMin_Ohm[2] = {5.0f, 55.0f};
+static const float32_t stdMax_Ohm[2] = {45.0f, 300.0f};
+
+/**
+ * @brief True on the prompt for a reflection standard, where the filter encoder
+ *        sets that resistor's measured value
+ */
+bool AutoCalEditingStandard(void){
+    return (powerSM.state_id == PowerCalSm_StateId_PROMPT) &&
+           ((autoCal.stage == AUTO_STAGE_OPEN) || (autoCal.stage == AUTO_STAGE_SHORT));
+}
+
+/**
+ * @brief Change the measured resistance of the standard being prompted for
+ * @param delta encoder steps of AutoCalStandardStep_Ohm()
+ * @note Kept to 5-45 Ohm (low) and 55-300 Ohm (high), to 0.1 Ohm. Saved with the
+ *       calibration, or by HOME.
+ */
+void ChangeAutoCalStandard(int32_t delta){
+    if (!AutoCalEditingStandard())
+        return;
+    int i = (autoCal.stage == AUTO_STAGE_OPEN) ? 0 : 1;
+    float32_t r = ED.SWRDiode_StdOhms[i] + (float32_t)delta * AutoCalStandardStep_Ohm();
+    r = roundf(r * 10.0f) / 10.0f;
+    if (r < stdMin_Ohm[i]) r = stdMin_Ohm[i];
+    if (r > stdMax_Ohm[i]) r = stdMax_Ohm[i];
+    ED.SWRDiode_StdOhms[i] = r;
+}
+
+/**
+ * @brief Next step of the resistance entry: 0.1, 1, 10 Ohm (button 15)
+ */
+void ChangeAutoCalStandardStep(void){
+    stdStepIndex = (stdStepIndex + 1) % (sizeof(stdStep_Ohm) / sizeof(stdStep_Ohm[0]));
+}
+
+float32_t AutoCalStandardStep_Ohm(void){
+    return stdStep_Ohm[stdStepIndex];
+}
 #endif
 
 /**
@@ -1577,6 +1620,9 @@ void AutoCalEnter(void){
     savedFineTuneFreq_Hz = ED.fineTuneFreq_Hz[ED.activeVFO];
     savedModulation = ED.modulation[ED.activeVFO];
     memcpy(savedXAttenCW, ED.XAttenCW, sizeof(savedXAttenCW));
+#ifdef USE_ANALOG_SWR
+    stdStepIndex = 0;                // the resistance entry starts at 0.1 Ohm
+#endif
 #if defined(USE_ANALOG_SWR) && defined(ATU_PRESENT)
     // The loads go on the bridge, not through the tuner's network. Leaving puts
     // the stored setting back (UpdateRFHardwareState() in AutoCalExit()).
