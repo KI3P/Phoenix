@@ -40,6 +40,54 @@ bool IsTxAllowed(void) {
     return bands[ED.currentBand[ED.activeVFO]].band_type == HAM_BAND;
 }
 
+// The operator's band, frequency and sideband from before calibration. The
+// calibrations move the active VFO from band to band (the automatic runs sweep all
+// of them); these are put back when calibration ends.
+static struct {
+    bool valid;
+    uint8_t vfo;
+    int32_t band;
+    int64_t centerFreq_Hz;
+    int64_t fineTuneFreq_Hz;
+    ModulationType modulation;
+} operatorTuning = {false, 0, 0, 0, 0, LSB};
+
+/**
+ * Entry action of the CALIBRATION_STATES composite: remember the operator's band,
+ * frequency and sideband on the active VFO.
+ */
+void CalibrationSaveOperatorBand(void){
+    uint8_t vfo = ED.activeVFO;
+    operatorTuning.vfo = vfo;
+    operatorTuning.band = ED.currentBand[vfo];
+    operatorTuning.centerFreq_Hz = ED.centerFreq_Hz[vfo];
+    operatorTuning.fineTuneFreq_Hz = ED.fineTuneFreq_Hz[vfo];
+    operatorTuning.modulation = ED.modulation[vfo];
+    operatorTuning.valid = true;
+}
+
+/**
+ * Put back the band, frequency and sideband saved by CalibrationSaveOperatorBand().
+ *
+ * Exit action of the CALIBRATION_STATES composite, so it runs on every way out of
+ * calibration. The receive state entered next applies them to the RF hardware.
+ * Also called when an automatic receive IQ run completes, which leaves the radio in
+ * calibration; that caller updates the hardware itself.
+ *
+ * Without this the receive IQ run left the band index on the last band it swept
+ * (GENERAL) while the frequency stayed in a ham band, and IsTxAllowed() then
+ * refused PTT, the key and the paddles until the radio was retuned.
+ */
+void CalibrationRestoreOperatorBand(void){
+    if (!operatorTuning.valid)
+        return;
+    uint8_t vfo = operatorTuning.vfo;
+    ED.currentBand[vfo] = operatorTuning.band;
+    ED.centerFreq_Hz[vfo] = operatorTuning.centerFreq_Hz;
+    ED.fineTuneFreq_Hz[vfo] = operatorTuning.fineTuneFreq_Hz;
+    ED.modulation[vfo] = operatorTuning.modulation;
+}
+
 static bool atuTuneReturnCW = false;
 
 void SetATUTuneReturnCW(bool cw){

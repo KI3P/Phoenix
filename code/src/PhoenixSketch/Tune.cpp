@@ -165,6 +165,40 @@ int8_t GetBand(int64_t freq){
     return -1; // Frequency not within one of the defined ham bands
 }
 
+/**
+ * Make each VFO's band agree with its frequency, after the configuration is restored.
+ *
+ * A configuration saved with the band index out of step with the frequency (for
+ * instance band GENERAL with the VFO on 28.3 MHz, as an automatic receive IQ run used
+ * to leave it) blocks transmit: IsTxAllowed() goes by the band. Tuning or a band change
+ * would correct it; this does it at start-up.
+ *
+ * Only a frequency inside a ham band is acted on. A frequency outside them (general
+ * coverage) keeps the stored band, as AdjustBand() does when tuning.
+ *
+ * @return the number of VFOs whose band was changed
+ */
+int RepairBandsFromFrequency(void){
+    int repaired = 0;
+    for (uint8_t vfo = 0; vfo < 2; vfo++){
+        int64_t freq = GetTXRXFreq(vfo);
+        int8_t band = GetBand(freq);
+        if ((band < FIRST_BAND) || (bands[band].band_type != HAM_BAND))
+            continue;
+        int32_t stored = ED.currentBand[vfo];
+        if (stored == band)
+            continue;
+        bool storedValid = (stored >= FIRST_BAND) && (stored <= LAST_BAND);
+        Serial.printf("Band repaired on VFO %c: %s -> %s (%lu Hz is in %s)\n",
+                      (vfo == 0) ? 'A' : 'B',
+                      storedValid ? bands[stored].name : "invalid",
+                      bands[band].name, (unsigned long)freq, bands[band].name);
+        ED.currentBand[vfo] = band;
+        repaired++;
+    }
+    return repaired;
+}
+
 /*
  * The output power of a radio is well-fit by a hyperbolic tan function:
  *    Pout ​= Psat tanh( Psat*​G / Pin )

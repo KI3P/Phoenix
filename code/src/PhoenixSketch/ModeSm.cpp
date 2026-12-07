@@ -812,10 +812,24 @@ static void ATU_TUNE_SPACE_atu_carrier_on(ModeSm* sm)
 static void CALIBRATION_STATES_enter(ModeSm* sm)
 {
     sm->state_id = ModeSm_StateId_CALIBRATION_STATES;
+    
+    // CALIBRATION_STATES behavior
+    // uml: enter / { CalibrationSaveOperatorBand(); }
+    {
+        // Step 1: execute action `CalibrationSaveOperatorBand();`
+        CalibrationSaveOperatorBand();
+    } // end of behavior for CALIBRATION_STATES
 }
 
 static void CALIBRATION_STATES_exit(ModeSm* sm)
 {
+    // CALIBRATION_STATES behavior
+    // uml: exit / { CalibrationRestoreOperatorBand(); }
+    {
+        // Step 1: execute action `CalibrationRestoreOperatorBand();`
+        CalibrationRestoreOperatorBand();
+    } // end of behavior for CALIBRATION_STATES
+    
     sm->state_id = ModeSm_StateId_ROOT;
 }
 
