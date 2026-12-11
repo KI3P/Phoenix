@@ -63,6 +63,16 @@ The mapping of the buttons to various functions is defined in `code/src/PhoenixS
 
 # Version History
 
+## V1.6.2 Release Notes
+
+### Bug Fixes
+
+- **After calibration the radio could not transmit, even after a restart.** The automatic receive IQ calibration steps through every band and finished on GENERAL, while the VFO stayed on the operator's frequency. With the band set to GENERAL, the radio refused PTT, the key, the paddles and ATU tuning until it was retuned, and the band was saved with the configuration, so the fault survived a restart. Calibration now records the operator's band, frequency, fine tune and sideband on the way in and puts them back on every way out, and the configuration is saved after leaving calibration rather than before. At start-up, a VFO whose frequency lies in a ham band other than its stored band is moved to that band (and the change is logged to Serial), which repairs radios already saved in this state; frequencies outside the ham bands keep their stored band. Thanks to Dave Solt for the fix (#38).
+
+### Under-the-Hood Changes
+
+- **Unit tests** for the calibration runs (receive IQ, transmit IQ, carrier null, power), leaving part way through, the saved configuration after each, and the start-up band repair.
+
 ## V1.6.1 Release Notes
 
 ### Bug Fixes
