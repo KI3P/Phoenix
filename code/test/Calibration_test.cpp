@@ -2281,3 +2281,256 @@ TEST_F(OscillatorFeedbackTest, SignalIsPeriodicWaveform) {
             << ", stdDev=" << stdDev << ")";
     }
 }
+
+
+//-----------------------------------------------------------------------------
+// The operator's band and frequency through calibration, and at start-up
+//
+// The calibrations change the band and frequency of the active VFO: the automatic
+// runs sweep the bands by writing ED.currentBand, and the band buttons on the
+// calibration screens retune. Bench 2026-12-07: after an automatic Receive IQ run
+// the band index was left on BAND_GENERAL (the last band swept, not a ham band)
+// with VFO A still on 28.322 MHz. IsTxAllowed() goes by the band, so PTT, the key
+// and the paddles were refused, and the band was saved with the configuration, so
+// it survived a restart.
+//-----------------------------------------------------------------------------
+
+// The operator's tuning on VFO A before a calibration
+struct OperatorSetting {
+    int32_t band;
+    int64_t centerFreq_Hz;
+    int64_t fineTuneFreq_Hz;
+    ModulationType modulation;
+};
+
+// Tune VFO A so that its TX/RX frequency (centre - fine tune - Fs/4) is freq_Hz.
+// The fine tune is not zero, so a restore that misses it shows.
+static OperatorSetting TuneOperator(int32_t band, int64_t freq_Hz, ModulationType mod){
+    ED.activeVFO = VFO_A;
+    ED.currentBand[VFO_A] = band;
+    ED.fineTuneFreq_Hz[VFO_A] = 1500;
+    ED.centerFreq_Hz[VFO_A] = freq_Hz + ED.fineTuneFreq_Hz[VFO_A] + SR[SampleRate].rate/4;
+    ED.modulation[VFO_A] = mod;
+    UpdateRFHardwareState();
+    return {band, ED.centerFreq_Hz[VFO_A], ED.fineTuneFreq_Hz[VFO_A], mod};
+}
+
+static void ExpectOperatorSetting(const OperatorSetting &op){
+    EXPECT_EQ(ED.activeVFO, VFO_A);
+    EXPECT_EQ(ED.currentBand[VFO_A], op.band);
+    EXPECT_EQ(ED.centerFreq_Hz[VFO_A], op.centerFreq_Hz);
+    EXPECT_EQ(ED.fineTuneFreq_Hz[VFO_A], op.fineTuneFreq_Hz);
+    EXPECT_EQ(ED.modulation[VFO_A], op.modulation);
+    EXPECT_EQ(GetBand(GetTXRXFreq(VFO_A)), op.band);
+    EXPECT_TRUE(IsTxAllowed());
+}
+
+static void PressButton(int32_t button, int loops = 4){
+    SetButton(button);
+    SetInterrupt(iBUTTON_PRESSED);
+    for (int j = 0; j < loops; j++){ loop(); MyDelay(10); }
+}
+
+// PTT from SSB_RECEIVE must transmit, and releasing it must come back
+static void ExpectPTTTransmits(void){
+    ASSERT_EQ(modeSM.state_id, ModeSm_StateId_SSB_RECEIVE);
+    SetInterrupt(iPTT_PRESSED);
+    loop(); MyDelay(10);
+    EXPECT_EQ(modeSM.state_id, ModeSm_StateId_SSB_TRANSMIT);
+    SetInterrupt(iPTT_RELEASED);
+    for (int j = 0; j < 3; j++){ loop(); MyDelay(10); }
+    EXPECT_EQ(modeSM.state_id, ModeSm_StateId_SSB_RECEIVE);
+}
+
+// The configuration saved on the way out must hold the operator's band too: read
+// it back over a different setting (RestoreDataFromStorage() alone does not repair)
+static void ExpectSavedOperatorSetting(const OperatorSetting &op){
+    ED.currentBand[VFO_A] = BAND_80M;
+    ED.centerFreq_Hz[VFO_A] = 3700000;
+    ED.fineTuneFreq_Hz[VFO_A] = 0;
+    RestoreDataFromStorage();
+    EXPECT_EQ(ED.currentBand[VFO_A], op.band);
+    EXPECT_EQ(ED.centerFreq_Hz[VFO_A], op.centerFreq_Hz);
+    EXPECT_EQ(ED.fineTuneFreq_Hz[VFO_A], op.fineTuneFreq_Hz);
+}
+
+// A whole automatic Receive IQ run, then HOME
+TEST_F(CalibrationTest, RXIQAutoRunEndsOnTheOperatorsBandAndTransmitStillWorks) {
+    OperatorSetting op = TuneOperator(BAND_10M, 28322000, USB);
+    ASSERT_EQ(GetBand(GetTXRXFreq(VFO_A)), BAND_10M);
+
+    ScrollAndSelectCalibrateReceiveIQ();
+    for (int k=0; k<20; k++){ loop(); MyDelay(10); }
+    PressButton(16, 1);                             // start the automatic run
+    ASSERT_TRUE(RXIQCalibrationAutoActive());
+
+    int k = 0;
+    for (; (k < 5000000) && RXIQCalibrationAutoActive(); k++){
+        ReceiveIQCalSm_dispatch_event(&rxiqSM, ReceiveIQCalSm_EventId_DO);
+        if (k % 20 == 0){ loop(); }
+    }
+    ASSERT_FALSE(RXIQCalibrationAutoActive()) << "the run did not finish";
+    // Still on the calibration screen, back on the operator's band
+    EXPECT_EQ(modeSM.state_id, ModeSm_StateId_CALIBRATE_RX_IQ);
+    EXPECT_EQ(ED.currentBand[VFO_A], BAND_10M);
+
+    PressButton(HOME_SCREEN);
+    ASSERT_EQ(uiSM.state_id, UISm_StateId_HOME);
+    ASSERT_EQ(modeSM.state_id, ModeSm_StateId_SSB_RECEIVE);
+    ExpectOperatorSetting(op);
+    ExpectPTTTransmits();
+    ExpectSavedOperatorSetting(op);
+}
+
+// HOME part way through the automatic Receive IQ run
+TEST_F(CalibrationTest, HomeDuringRXIQAutoRunPutsBackTheOperatorsBand) {
+    OperatorSetting op = TuneOperator(BAND_10M, 28322000, USB);
+    ScrollAndSelectCalibrateReceiveIQ();
+    for (int k=0; k<20; k++){ loop(); MyDelay(10); }
+    PressButton(16, 1);
+    ASSERT_TRUE(RXIQCalibrationAutoActive());
+
+    // Run until the sweep is on a band below the operator's
+    for (int k = 0; (k < 5000000) && (ED.currentBand[VFO_A] < BAND_20M); k++){
+        ReceiveIQCalSm_dispatch_event(&rxiqSM, ReceiveIQCalSm_EventId_DO);
+        if (k % 20 == 0){ loop(); }
+    }
+    ASSERT_EQ(ED.currentBand[VFO_A], BAND_20M);
+    ASSERT_TRUE(RXIQCalibrationAutoActive());
+
+    PressButton(HOME_SCREEN);
+    EXPECT_FALSE(RXIQCalibrationAutoActive());
+    ASSERT_EQ(modeSM.state_id, ModeSm_StateId_SSB_RECEIVE);
+    ExpectOperatorSetting(op);
+    ExpectPTTTransmits();
+    ExpectSavedOperatorSetting(op);
+}
+
+// A whole automatic Transmit IQ run, then HOME. It ends on the last band the radio
+// may transmit on, which is not the operator's
+TEST_F(CalibrationTest, TXIQAutoRunEndsOnTheOperatorsBand) {
+    SetDualVFOs(true);
+    ED.PA100Wactive = false;
+    OperatorSetting op = TuneOperator(BAND_40M, 7074000, LSB);
+    ScrollAndSelectCalibrateTransmitIQ();
+    for (int k=0; k<20; k++){ loop(); MyDelay(10); }
+    PressButton(16, 2);                             // the run and the PTT it engages
+    ASSERT_TRUE(TXIQCalibrationAutoActive());
+
+    int32_t lastBand = -1;
+    for (int k = 0; (k < 5000000) && TXIQCalibrationAutoActive(); k++){
+        lastBand = ED.currentBand[VFO_A];
+        TransmitIQCalSm_dispatch_event(&txiqSM, TransmitIQCalSm_EventId_DO);
+        if (k % 20 == 0){ loop(); }
+    }
+    ASSERT_FALSE(TXIQCalibrationAutoActive()) << "the run did not finish";
+    ASSERT_NE(lastBand, BAND_40M);
+    for (int k=0; k<3; k++){ loop(); MyDelay(10); }   // the PTT release it queued
+
+    PressButton(HOME_SCREEN);
+    ASSERT_EQ(modeSM.state_id, ModeSm_StateId_SSB_RECEIVE);
+    ExpectOperatorSetting(op);
+    ExpectPTTTransmits();
+    ExpectSavedOperatorSetting(op);
+}
+
+#ifdef DIRECT_COUPLED_TX
+// A whole automatic carrier null run (button 14), then HOME
+TEST_F(CalibrationTest, CarrierNullRunEndsOnTheOperatorsBand) {
+    SetDualVFOs(true);
+    ED.PA100Wactive = false;
+    OperatorSetting op = TuneOperator(BAND_40M, 7074000, LSB);
+    ScrollAndSelectCalibrateTransmitIQ();
+    for (int k=0; k<20; k++){ loop(); MyDelay(10); }
+    PressButton(14, 2);
+    ASSERT_NE(txcarrSM.state_id, TransmitCarrierCalSm_StateId_STANDBY);
+
+    int32_t lastBand = -1;
+    for (int k = 0; (k < 5000000) && (txcarrSM.state_id != TransmitCarrierCalSm_StateId_STANDBY); k++){
+        lastBand = ED.currentBand[VFO_A];
+        TransmitCarrierCalSm_dispatch_event(&txcarrSM, TransmitCarrierCalSm_EventId_DO);
+        if (k % 20 == 0){ loop(); }
+    }
+    ASSERT_EQ(txcarrSM.state_id, TransmitCarrierCalSm_StateId_STANDBY) << "the run did not finish";
+    ASSERT_NE(lastBand, BAND_40M);
+    for (int k=0; k<3; k++){ loop(); MyDelay(10); }
+
+    PressButton(HOME_SCREEN);
+    ASSERT_EQ(modeSM.state_id, ModeSm_StateId_SSB_RECEIVE);
+    ExpectOperatorSetting(op);
+    ExpectPTTTransmits();
+    ExpectSavedOperatorSetting(op);
+}
+#endif
+
+// Band buttons on the power calibration screen, then HOME
+TEST_F(CalibrationTest, PowerCalBandChangesEndOnTheOperatorsBand) {
+    OperatorSetting op = TuneOperator(BAND_10M, 28322000, USB);
+    ScrollAndSelectCalibratePower();
+    for (int k=0; k<20; k++){ loop(); MyDelay(10); }
+    PressButton(BAND_DN, 1);
+    PressButton(BAND_DN, 1);
+    ASSERT_EQ(ED.currentBand[VFO_A], BAND_15M);
+    ASSERT_NE(ED.centerFreq_Hz[VFO_A], op.centerFreq_Hz);
+
+    PressButton(HOME_SCREEN);
+    ASSERT_EQ(uiSM.state_id, UISm_StateId_HOME);
+    ASSERT_EQ(modeSM.state_id, ModeSm_StateId_SSB_RECEIVE);
+    ExpectOperatorSetting(op);
+    ExpectPTTTransmits();
+    ExpectSavedOperatorSetting(op);
+}
+
+// Start-up: a configuration saved with the band out of step with the frequency is
+// put right, so transmit works without retuning
+TEST_F(CalibrationTest, StartUpRepairsABandThatDisagreesWithTheFrequency) {
+    auto savedED = ED;
+    ED.activeVFO = VFO_A;
+    ED.currentBand[VFO_A] = BAND_GENERAL;           // as the bench radio was left
+    ED.centerFreq_Hz[VFO_A] = 28322000 + SR[SampleRate].rate/4;
+    ED.fineTuneFreq_Hz[VFO_A] = 0;
+    int64_t centre = ED.centerFreq_Hz[VFO_A];
+    SaveDataToStorage(false);
+    ED.currentBand[VFO_A] = BAND_40M;               // anything: the file is read back
+
+    InitializeStorage();
+    EXPECT_EQ(ED.currentBand[VFO_A], BAND_10M);
+    EXPECT_EQ(ED.centerFreq_Hz[VFO_A], centre);     // the frequency is kept
+    EXPECT_TRUE(IsTxAllowed());
+
+    ED = savedED;
+    SaveDataToStorage(false);
+}
+
+TEST_F(CalibrationTest, BandRepairActsOnEachVFO) {
+    auto savedED = ED;
+    ED.currentBand[VFO_A] = BAND_20M;
+    ED.centerFreq_Hz[VFO_A] = 14074000 + SR[SampleRate].rate/4;
+    ED.fineTuneFreq_Hz[VFO_A] = 0;
+    ED.currentBand[VFO_B] = BAND_GENERAL;
+    ED.centerFreq_Hz[VFO_B] = 3573000 + SR[SampleRate].rate/4;
+    ED.fineTuneFreq_Hz[VFO_B] = 0;
+    EXPECT_EQ(RepairBandsFromFrequency(), 1);
+    EXPECT_EQ(ED.currentBand[VFO_A], BAND_20M);     // already right
+    EXPECT_EQ(ED.currentBand[VFO_B], BAND_80M);
+    EXPECT_EQ(RepairBandsFromFrequency(), 0);       // nothing left to do
+    ED = savedED;
+}
+
+// A general-coverage frequency (outside the ham bands) is a deliberate setting:
+// the stored band stays, whichever it is, as when tuning there (AdjustBand())
+TEST_F(CalibrationTest, BandRepairLeavesAGeneralCoverageFrequencyAlone) {
+    auto savedED = ED;
+    ED.fineTuneFreq_Hz[VFO_A] = 0;
+    ED.centerFreq_Hz[VFO_A] = 9500000 + SR[SampleRate].rate/4;   // 9.5 MHz broadcast
+    ASSERT_EQ(GetBand(GetTXRXFreq(VFO_A)), BAND_GENERAL);
+    ED.fineTuneFreq_Hz[VFO_B] = 0;
+    ED.centerFreq_Hz[VFO_B] = 9500000 + SR[SampleRate].rate/4;
+
+    ED.currentBand[VFO_A] = BAND_GENERAL;
+    ED.currentBand[VFO_B] = BAND_30M;               // the last ham band tuned through
+    EXPECT_EQ(RepairBandsFromFrequency(), 0);
+    EXPECT_EQ(ED.currentBand[VFO_A], BAND_GENERAL);
+    EXPECT_EQ(ED.currentBand[VFO_B], BAND_30M);
+    ED = savedED;
+}
