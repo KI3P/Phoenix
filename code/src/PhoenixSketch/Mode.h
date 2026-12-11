@@ -39,6 +39,23 @@ void ModeCWTransmitSpaceEnter(void);
  */
 bool IsTxAllowed(void);
 
+// Calibration (CALIBRATION_STATES). The calibrations change the band and frequency
+// of the active VFO; the operator's are saved on the way in and put back on the way out.
+
+/**
+ * @brief Remember the active VFO's band, frequency and sideband
+ * @note Entry action of the CALIBRATION_STATES composite
+ */
+void CalibrationSaveOperatorBand(void);
+
+/**
+ * @brief Put back the band, frequency and sideband saved on entry to calibration
+ * @note Exit action of the CALIBRATION_STATES composite, so it runs on every way out;
+ *       the receive state entered next updates the RF hardware. Does nothing if
+ *       nothing was saved.
+ */
+void CalibrationRestoreOperatorBand(void);
+
 // ATU tuning (ATU_TUNE_STATES). The tuner is entered from SSB_RECEIVE or CW_RECEIVE
 // and must return to the same one; ModeSm records which on the way in.
 

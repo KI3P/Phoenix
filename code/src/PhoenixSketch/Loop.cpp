@@ -788,7 +788,6 @@ void HandleButtonPress(int32_t button){
         case (UISm_StateId_CALIBRATE_FREQUENCY):{
             switch (button){
                 case HOME_SCREEN:{
-                    SaveDataToStorage(false);
                     SetInterrupt(iCALIBRATE_EXIT);
                     break;
                 }
@@ -816,8 +815,6 @@ void HandleButtonPress(int32_t button){
                 case HOME_SCREEN:{
                     // Stop an automatic run, putting back the band it was sweeping
                     AbortRXIQCalibration();
-                    // Force a save here
-                    SaveDataToStorage(false);
                     SetInterrupt(iCALIBRATE_EXIT);
                     break;
                 }
@@ -864,8 +861,6 @@ void HandleButtonPress(int32_t button){
                     AbortTXIQCalibration();
                     AbortTXCarrierCalibration();
                     RestoreArray(0,ED.XAttenCW,sizeof(ED.XAttenCW));
-                    // Force a save here
-                    SaveDataToStorage(false);
                     SetInterrupt(iCALIBRATE_EXIT);
                     break;
                 }
@@ -965,8 +960,6 @@ void HandleButtonPress(int32_t button){
                     if (PowerCalAutoActive())
                         ResetPowerCal();
                     RestoreArray(0,ED.XAttenCW,sizeof(ED.XAttenCW));
-                    // Force a save here
-                    SaveDataToStorage(false);
                     SetInterrupt(iCALIBRATE_EXIT);
                     break;
                 }
@@ -1546,6 +1539,9 @@ void ConsumeInterrupt(void){
             UISm_dispatch_event(&uiSM,UISm_EventId_HOME);
             // Exit the calibration mode
             ModeSm_dispatch_event(&modeSM,ModeSm_EventId_CALIBRATE_EXIT);
+            // Save after the exit, which has put back the operator's band and
+            // frequency, along with the new calibration values
+            SaveDataToStorage(false);
             break;
         }
         default:

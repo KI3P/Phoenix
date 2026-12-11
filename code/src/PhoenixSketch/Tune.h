@@ -52,6 +52,15 @@ int64_t GetCWTXFreq_cHz(void);
 int8_t GetBand(int64_t freq);
 
 /**
+ * @brief Set each VFO's band from its frequency where the two disagree
+ * @return Number of VFOs changed
+ * @note Called after the configuration is restored. Only a frequency inside a ham
+ *       band changes the band; a general-coverage frequency keeps the stored one.
+ *       Each change is logged to Serial.
+ */
+int RepairBandsFromFrequency(void);
+
+/**
  * @brief Adjust fine tune frequency with optional fast tune acceleration
  * @param filter_change Tuning increment direction and magnitude (positive or negative)
  * @note Implements fast tune mode for rapid frequency changes with repeated steps

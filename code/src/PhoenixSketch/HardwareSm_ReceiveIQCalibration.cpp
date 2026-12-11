@@ -139,6 +139,10 @@ void AdjustRXIQBand(void){
     if (bandCompleted[currentBand]){
         // Was this the last band? If so, exit.
         if (currentBand == LAST_BAND){
+            // Back to the operator's band: the sweep ended on the last band, which
+            // is not where the radio was tuned
+            CalibrationRestoreOperatorBand();
+            UpdateRFHardwareState();
             ReceiveIQCalSm_dispatch_event(&rxiqSM, ReceiveIQCalSm_EventId_AUTO_COMPLETE);
             return;
         }

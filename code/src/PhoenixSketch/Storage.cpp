@@ -41,6 +41,8 @@ void InitializeStorage(void){
         SDpresent = false;
     }
     RestoreDataFromStorage();
+    // A configuration whose band disagrees with its frequency would block transmit
+    RepairBandsFromFrequency();
 }
 
 /**
@@ -782,6 +784,7 @@ void RestoreDataFromSDCard(void){
 
     ED.PowerCal_20W_to_100W_threshold_W = doc["PowerCal_20W_to_100W_threshold_W"] | ED.PowerCal_20W_to_100W_threshold_W;
 
+    RepairBandsFromFrequency();
     // Save the data to flash/SD storage so that it matches
     SaveDataToStorage(false);
     Serial.println("Config data restored successfully");
