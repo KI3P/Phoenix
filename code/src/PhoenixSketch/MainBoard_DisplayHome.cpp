@@ -680,7 +680,9 @@ FASTRUN int16_t pixelnew(uint32_t i){
 FASTRUN void ShowSpectrum(void){
     // Sweep-start: prime L2 with a fresh spectrum surface + current filter bar.
     if (x1 == 0) { spectrumChunkIdx = 0; spectrumFrameCtr++; } // new sweep: reset chunk idx, advance frame counter
-    if (x1 == 0 && !IsSSBTransmit()) {
+    // This runs in transmit too: a dual-VFO radio draws the spectrum while transmitting,
+    // and without this clear each sweep's trace would pile up on top of the last.
+    if (x1 == 0) {
         tft.writeTo(L2);
         DrawBandWidthIndicatorBar();   // its opening fillRect clears the spectrum body (y >= top+20)
         // Restamp the yellow frame: DrawBandWidthIndicatorBar's clear overlaps
@@ -755,8 +757,18 @@ FASTRUN void ShowSpectrum(void){
         psdupdated = false;
         redrawSpectrum = false;
 
-        if (IsSSBTransmit())
+        // Publish back-buffered spectrum (L2 -> L1) in one hardware BTE blit.
+        // Done in transmit too, so L1 does not keep showing the last receive
+        // trace underneath the live transmit trace.
+        tft.BTE_move(SPECTRUM_LEFT_X, SPECTRUM_TOP_Y + 20,
+                     MAX_WATERFALL_WIDTH, SPECTRUM_HEIGHT - 20,
+                     SPECTRUM_LEFT_X, SPECTRUM_TOP_Y + 20, 2, 1);
+        while (tft.readStatus()) ;
+
+        if (IsSSBTransmit()){
+            tft.writeTo(L1);
             return; // don't do the rest of these steps in transmit mode
+        }
 
         // if we're shifting the spectrum automatically, update the adjustment
         if (ED.spectrumFloorAuto){
@@ -769,12 +781,6 @@ FASTRUN void ShowSpectrum(void){
         }
         // In case spectrumNoiseFloor was changed
         offset = (SPECTRUM_TOP_Y+SPECTRUM_HEIGHT-ED.spectrumNoiseFloor[ED.currentBand[ED.activeVFO]]);
-
-        // Publish back-buffered spectrum (L2 -> L1) in one hardware BTE blit.
-        tft.BTE_move(SPECTRUM_LEFT_X, SPECTRUM_TOP_Y + 20,
-                     MAX_WATERFALL_WIDTH, SPECTRUM_HEIGHT - 20,
-                     SPECTRUM_LEFT_X, SPECTRUM_TOP_Y + 20, 2, 1);
-        while (tft.readStatus()) ;
 
         // EXPERIMENT: scroll the waterfall only every WATERFALL_DECIMATE-th frame (phase-offset
         // from the audio-spectrum throttle so the two heavy ops fall on alternate frames). The
