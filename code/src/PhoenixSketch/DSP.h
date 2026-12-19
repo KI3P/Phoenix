@@ -81,7 +81,9 @@ DataBlock * ReceiveProcessing(const char *fname);
 /**
  * @brief Special version of receive signal processing chain used during transmit
  * @note Truncated version of RX chain that only computes the PSD for display purposes, no audio demod
- * @note The PSD is centred on the transmit carrier at zoom RXTXZoom
+ * @note The PSD is centred on the transmit carrier at zoom RXTXZoom. The receiver is
+ *       tuned Fs/4 above the carrier and the carrier shifted back to the center, which keeps
+ *       the receiver's own I/Q image of the transmitted signal out of the displayed span
  */
 void TransmitReceiveProcessing(void);
 

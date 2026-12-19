@@ -1038,3 +1038,24 @@ TEST(RFHardwareState, MaxMenuPowerKeeps100WPABypassed){
     ED.PowerCal_20W_to_100W_threshold_W = savedThreshold;
     ED.PA100Wactive = false;
 }
+
+// On a dual-VFO radio in SSB transmit the receive VFO runs the receiver on its third
+// harmonic, tuned Fs/4 above the carrier, so that the receiver's own I/Q image of the
+// transmitted signal falls outside the displayed transmit spectrum.
+TEST(RFHardwareState, SSBTransmitTunesTheReceiverThirdHarmonicFs4AboveTheCarrier){
+    InitializeRFHardware();
+    SetDualVFOs(true);
+    modeSM.state_id = ModeSm_StateId_SSB_TRANSMIT;
+    UpdateRFHardwareState();
+    UpdateTuneState();
+
+    int64_t carrier_cHz = GetTXRXFreq_cHz();
+    int64_t expected_cHz = (carrier_cHz + 100*(int64_t)(SR[SampleRate].rate/4))/3;
+    EXPECT_EQ(GetRXVFOFrequency(), expected_cHz/100);
+    // Third harmonic within a few Hz of carrier + Fs/4 (integer division rounding)
+    EXPECT_NEAR((double)(3*GetRXVFOFrequency()),
+                (double)(carrier_cHz/100 + SR[SampleRate].rate/4), 3.0);
+
+    modeSM.state_id = ModeSm_StateId_SSB_RECEIVE;
+    UpdateRFHardwareState();
+}
