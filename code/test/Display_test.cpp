@@ -3197,3 +3197,38 @@ TEST_F(SpectrumScaleTest, TransmitSpectrumIsDrawnAt15dBPerDivision) {
     modeSM.state_id = ModeSm_StateId_SSB_TRANSMIT;
     EXPECT_EQ(GetSpectrumScale(), &displayScale[1]);
 }
+
+// ================== SPECTRUM LEVEL SCALE ==================
+// Ticks on the right of the spectrum, one per 20 px division, 0 dB at the bottom.
+TEST_F(SpectrumScaleTest, LevelScaleDBPerDivisionFollowsTheScaleInUse) {
+    SetDualVFOs(true);
+    modeSM.state_id = ModeSm_StateId_SSB_RECEIVE;
+    const float32_t expected[] = {20, 10, 5, 2, 1};
+    for (int32_t i = 0; i < 5; i++){
+        ED.spectrumScale = i;
+        EXPECT_NEAR(GetSpectrumDBPerDivision(), expected[i], 1e-4) << "scale " << i;
+        // the label text agrees with the division size
+        EXPECT_EQ(atoi(GetSpectrumScale()->dbText), (int)expected[i]) << "scale " << i;
+    }
+    modeSM.state_id = ModeSm_StateId_SSB_TRANSMIT;
+    EXPECT_NEAR(GetSpectrumDBPerDivision(), 15.0f, 1e-4);
+}
+
+TEST_F(SpectrumScaleTest, LevelScaleHasSevenTicksFromZeroAtTheBottom) {
+    // 130 px trace area (150 px pane less the 20 px text strip): ticks at 0..6 divisions
+    EXPECT_EQ(GetSpectrumLevelTickCount(), 7);
+}
+
+TEST_F(SpectrumScaleTest, LevelScaleLabelsAreRightOfTheSpectrum) {
+    SetDualVFOs(true);
+    modeSM.state_id = ModeSm_StateId_SSB_RECEIVE;
+    ED.spectrumScale = 1; // 10 dB/div: labels 0..60, all two characters or fewer
+    RA8875ClearPrintLog();
+    DrawSpectrumLevelAxis();
+    ASSERT_EQ(RA8875PrintLogSize(), 6u); // 7 ticks; the bottom (0 dB) one is unlabelled
+    // The spectrum frame's right edge is at x = 519; labels sit right of the ticks
+    for (unsigned i = 0; i < RA8875PrintLogSize(); i++){
+        EXPECT_GT(RA8875PrintLogEntry(i).x, 519) << "label " << i;
+        EXPECT_FALSE(RA8875PrintLogEntry(i).customFont) << "label " << i;
+    }
+}

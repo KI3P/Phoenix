@@ -229,6 +229,21 @@ const struct dispSc *GetSpectrumScale(void);
 int16_t pixelnew(uint32_t i);
 
 /**
+ * @brief dB per division (20 px) of the spectrum currently on screen
+ */
+float32_t GetSpectrumDBPerDivision(void);
+
+/**
+ * @brief Number of level ticks on the spectrum's right-hand scale (0 dB at the bottom)
+ */
+uint8_t GetSpectrumLevelTickCount(void);
+
+/**
+ * @brief Draw the level scale (ticks and dB labels) on the right of the spectrum
+ */
+void DrawSpectrumLevelAxis(void);
+
+/**
  * @brief Frequency at the center, lower and upper edges of the spectrum display
  * @note Follow the transmit spectrum's center and zoom while ShowingTransmitSpectrum()
  */

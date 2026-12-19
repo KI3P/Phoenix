@@ -83,7 +83,9 @@ static Pane PaneTime =        {270,445,260,30,DrawTimePane,1};
 static Pane PaneSWR =         {535,15,170,40,DrawSWRPane,1}; // ends at 705, before TX/RX
 static Pane PaneTXRXStatus =  {710,20,60,30,DrawTXRXStatusPane,1};
 static Pane PaneSMeter =      {515,60,260,50,DrawSMeterPane,1};
-static Pane PaneAudioSpectrum={535,115,260,150,DrawAudioSpectrumPane,1};
+// 5 px right of the other right-hand panes (ends at 799, the screen edge) to leave room
+// for the spectrum's level scale labels between the two
+static Pane PaneAudioSpectrum={540,115,260,150,DrawAudioSpectrumPane,1};
 static Pane PaneSettings =    {535,270,260,170,DrawSettingsPane,1};
 static Pane PaneNameBadge =   {535,445,260,30,DrawNameBadgePane,1};
 static Pane PaneSAMOffset =   {320,60,180,30,DrawSAMOffsetPane,1};
@@ -629,6 +631,76 @@ void DrawFrequencyBarValue(void) {
     tft.setTextColor(RA8875_WHITE);
 }
 
+// Vertical (level) scale on the right of the spectrum. One division is 20 px at every
+// dB/div setting (dispSc.dBScale is pixels per 10 dB), and 0 is the bottom of the trace.
+#define SPECTRUM_DIVISION_PX 20
+#define SPECTRUM_LEVEL_ZERO_Y (SPECTRUM_TOP_Y + SPECTRUM_HEIGHT) // the trace's bottom row
+#define LEVEL_TICK_LEN 3
+
+/**
+ * dB per division of the spectrum currently on screen (receive setting, or the fixed
+ * transmit scale while transmitting).
+ */
+float32_t GetSpectrumDBPerDivision(void){
+    return 10.0f * SPECTRUM_DIVISION_PX / GetSpectrumScale()->dBScale;
+}
+
+/**
+ * Number of level ticks that fit in the trace area: one at the bottom (0 dB) and
+ * one every division above it, up to the top of the trace area.
+ */
+uint8_t GetSpectrumLevelTickCount(void){
+    return (SPECTRUM_LEVEL_ZERO_Y - (SPECTRUM_TOP_Y + 20)) / SPECTRUM_DIVISION_PX + 1;
+}
+
+/**
+ * Draw the level scale on the right of the spectrum: a yellow tick out from the
+ * frame at every division, labelled with its height in dB above the bottom of the
+ * trace, label to the right of the tick. The bottom tick (0 dB) is left unlabelled. Follows the current
+ * dB/div, so it is redrawn with the rest of the static overlay on a scale change
+ * and on entering/leaving transmit. Draws on the currently selected layer.
+ *
+ * The labels fit in the strip between the spectrum frame and the audio spectrum
+ * pane (two characters); a label too wide for it (100 and up, at 20 dB/div) is
+ * left off and only its tick drawn.
+ */
+void DrawSpectrumLevelAxis(void){
+    const int16_t axisX = PaneSpectrum.x0 - 2 + MAX_WATERFALL_WIDTH + 5; // first column right of the frame
+    const int16_t lastX = PaneAudioSpectrum.x0 - 1;                     // last column before the audio pane
+    const int16_t labelX = axisX + LEVEL_TICK_LEN + 1;
+
+    tft.setFontDefault();
+    tft.setFontScale((enum RA8875tsize)0);
+    int16_t charW = tft.getFontWidth();
+    int16_t charH = tft.getFontHeight();
+
+    // Clear the old scale, over the height of the trace area. Above it is the S-meter
+    // pane; below it the frequency label strip, which DrawFrequencyBarValue() owns.
+    // The top label (tick 10 px below the top of the trace area) sits inside it.
+    tft.fillRect(axisX, SPECTRUM_TOP_Y + 20, lastX - axisX + 1,
+                 SPECTRUM_LEVEL_ZERO_Y - (SPECTRUM_TOP_Y + 20) + 1, RA8875_BLACK);
+
+    float32_t dBPerDiv = GetSpectrumDBPerDivision();
+    uint8_t nticks = GetSpectrumLevelTickCount();
+    char txt[8];
+    tft.setTextColor(RA8875_WHITE);
+    for (uint8_t k = 0; k < nticks; k++){
+        int16_t y = SPECTRUM_LEVEL_ZERO_Y - k*SPECTRUM_DIVISION_PX;
+        tft.drawFastHLine(axisX, y, LEVEL_TICK_LEN, RA8875_YELLOW);
+        if (k == 0)
+            continue; // the bottom tick is 0 dB; it needs no label
+        snprintf(txt, sizeof(txt), "%ld", (long)lroundf(k * dBPerDiv));
+        if (labelX + (int16_t)strlen(txt)*charW - 1 > lastX)
+            continue; // no room for this label
+        // Centre the label on its tick, inside the trace area
+        int16_t ty = y - charH/2;
+        if (ty + charH > SPECTRUM_LEVEL_ZERO_Y) ty = SPECTRUM_LEVEL_ZERO_Y - charH;
+        if (ty < SPECTRUM_TOP_Y + 20) ty = SPECTRUM_TOP_Y + 20;
+        tft.setCursor(labelX, ty);
+        tft.print(txt);
+    }
+}
+
 // State tracking for S-meter display
 static float32_t audioMaxSquaredAve = 0;
 
@@ -961,6 +1033,7 @@ void DrawSpectrumPane(void) {
     otxs = ShowingTransmitSpectrum();
     tft.writeTo(L2);
     DrawFrequencyBarValue();
+    DrawSpectrumLevelAxis();
     DrawBandWidthIndicatorBar();
     ShowBandwidth();
     tft.drawRect(PaneSpectrum.x0-2,PaneSpectrum.y0,MAX_WATERFALL_WIDTH+5,SPECTRUM_HEIGHT,RA8875_YELLOW);
@@ -1445,7 +1518,12 @@ void DrawAudioSpectContainer() {
     float pxPerKHz = 256.0f * 1000.0f / (float)audioSpan_Hz;
     for (int k = 0; k * 1000 <= audioSpan_Hz; k++) {
         tft.drawFastVLine(PaneAudioSpectrum.x0 + (int)(k * pxPerKHz), AUDIO_SPECTRUM_BOTTOM, 15, RA8875_GREEN);
-        tft.setCursor(PaneAudioSpectrum.x0 - 4 + (int)(k * pxPerKHz), AUDIO_SPECTRUM_BOTTOM + 16);
+        // Keep the label on screen: the pane ends at the screen edge, so the last one
+        // ("6k" at 192 ksps) would otherwise run off it
+        int16_t labelX = PaneAudioSpectrum.x0 - 4 + (int)(k * pxPerKHz);
+        int16_t labelW = (k >= 10 ? 3 : 2) * tft.getFontWidth();
+        if (labelX + labelW > WINDOW_WIDTH) labelX = WINDOW_WIDTH - labelW;
+        tft.setCursor(labelX, AUDIO_SPECTRUM_BOTTOM + 16);
         tft.print(k);
         tft.print("k");
     }
