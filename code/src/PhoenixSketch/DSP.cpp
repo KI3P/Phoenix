@@ -812,8 +812,10 @@ void TransmitReceiveProcessing(void){
     data.I = data.Q;
     data.Q = tmp;
 
-    // Scale data channels by the overall system RF gain and the band-specified gain adjustment
-    ApplyRFGain(&data, ED.rfGainAllBands_dB, bands[ED.currentBand[ED.activeVFO]].RFgain_dB);
+    // Scale data channels by the overall system RF gain and the band-specified gain adjustment,
+    // less the fixed transmit spectrum attenuation (folded into the same multiply)
+    ApplyRFGain(&data, ED.rfGainAllBands_dB - TX_SPECTRUM_ATTENUATION_DB,
+                bands[ED.currentBand[ED.activeVFO]].RFgain_dB);
 
     // Perform IQ correction
     ApplyIQCorrection(&data,

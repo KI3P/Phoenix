@@ -71,6 +71,14 @@ DataBlock * ReceiveProcessing(const char *fname);
 #define RXTXZoom SPECTRUM_ZOOM_8
 
 /**
+ * Fixed attenuation applied to the transmit spectrum, in dB. The receiver sees the
+ * transmitted signal strongly enough that voice peaks would run off the top of the
+ * spectrum pane; this lowers the whole trace so they stay visible. Display only:
+ * nothing measures from the TransmitReceiveProcessing() PSD.
+ */
+#define TX_SPECTRUM_ATTENUATION_DB 10.0f
+
+/**
  * @brief Special version of receive signal processing chain used during transmit
  * @note Truncated version of RX chain that only computes the PSD for display purposes, no audio demod
  * @note The PSD is centred on the transmit carrier at zoom RXTXZoom

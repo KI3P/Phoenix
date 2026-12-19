@@ -55,7 +55,7 @@ struct Rectangle {
  */
 struct dispSc {
     const char *dbText;           ///< Text label for this scale (e.g., "10dB/div")
-    float32_t dBScale;            ///< Number of dB per division
+    float32_t dBScale;            ///< Pixels per 10 dB (one division is 20 px)
     uint16_t pixelsPerDB;         ///< Pixel height per dB
 };
 
@@ -215,6 +215,18 @@ bool ShowingTransmitSpectrum(void);
  * @return RXTXZoom while ShowingTransmitSpectrum(), otherwise ED.spectrum_zoom
  */
 uint32_t GetDisplayZoom(void);
+
+/**
+ * @brief Vertical scale (dB/div) the spectrum is currently drawn with
+ * @return The fixed 15 dB/div transmit scale while ShowingTransmitSpectrum(),
+ *         otherwise displayScale[ED.spectrumScale]
+ */
+const struct dispSc *GetSpectrumScale(void);
+
+/**
+ * @brief Height in pixels, above the -124 dBm line, of spectrum bin i
+ */
+int16_t pixelnew(uint32_t i);
 
 /**
  * @brief Frequency at the center, lower and upper edges of the spectrum display

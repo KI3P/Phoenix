@@ -3071,6 +3071,8 @@ TEST(SWRPanePower, FormatsOneDecimalBelowTenWatts){
     EXPECT_STREQ(buf, "AVG 0.0W");
 }
 
+extern struct dispSc displayScale[];
+
 // ================== SPECTRUM FREQUENCY SCALE ==================
 // In SSB/DIGITAL transmit a dual-VFO radio computes the spectrum centred on the
 // transmit carrier at the fixed zoom RXTXZoom (TransmitReceiveProcessing()), not at
@@ -3081,6 +3083,7 @@ protected:
     ModeSm_StateId savedState;
     bool savedDual;
     uint32_t savedZoom;
+    int32_t savedScale;
     int64_t savedCenter, savedFine;
     const int64_t C = 14250000;  // center (receive LO) frequency
     const int64_t FT = 3000;     // fine tune offset
@@ -3089,6 +3092,7 @@ protected:
         savedState = modeSM.state_id;
         savedDual = HasDualVFOs();
         savedZoom = ED.spectrum_zoom;
+        savedScale = ED.spectrumScale;
         savedCenter = ED.centerFreq_Hz[ED.activeVFO];
         savedFine = ED.fineTuneFreq_Hz[ED.activeVFO];
         ED.centerFreq_Hz[ED.activeVFO] = C;
@@ -3099,6 +3103,7 @@ protected:
         modeSM.state_id = savedState;
         SetDualVFOs(savedDual);
         ED.spectrum_zoom = savedZoom;
+        ED.spectrumScale = savedScale;
         ED.centerFreq_Hz[ED.activeVFO] = savedCenter;
         ED.fineTuneFreq_Hz[ED.activeVFO] = savedFine;
     }
@@ -3161,4 +3166,34 @@ TEST_F(SpectrumScaleTest, SingleVFOTransmitKeepsTheReceiveScale) {
     EXPECT_FALSE(ShowingTransmitSpectrum());
     EXPECT_EQ(GetDisplayZoom(), (uint32_t)SPECTRUM_ZOOM_2);
     EXPECT_EQ(GetCenterFreq_Hz(), C - Fs()/4);
+}
+
+TEST_F(SpectrumScaleTest, TransmitSpectrumIsDrawnAt15dBPerDivision) {
+    ED.spectrumScale = 1; // receive setting: 10 dB/div
+    SetDualVFOs(true);
+
+    modeSM.state_id = ModeSm_StateId_SSB_RECEIVE;
+    EXPECT_EQ(GetSpectrumScale(), &displayScale[1]);
+
+    modeSM.state_id = ModeSm_StateId_SSB_TRANSMIT;
+    EXPECT_STREQ(GetSpectrumScale()->dbText, "15 dB/");
+    EXPECT_EQ(ED.spectrumScale, 1); // the receive setting is left alone
+
+    // One division is 20 px. A 30 dB step (3.0 in psdnew, log10 of power) is two
+    // divisions, 40 px, at 15 dB/div; at the receive 10 dB/div it is 60 px.
+    float32_t saved0 = psdnew[0], saved1 = psdnew[1];
+    psdnew[0] = 2.0f;
+    psdnew[1] = 5.0f;
+    int16_t txStep = pixelnew(1) - pixelnew(0);
+    modeSM.state_id = ModeSm_StateId_SSB_RECEIVE;
+    int16_t rxStep = pixelnew(1) - pixelnew(0);
+    psdnew[0] = saved0;
+    psdnew[1] = saved1;
+    EXPECT_NEAR(txStep, 40, 1);
+    EXPECT_NEAR(rxStep, 60, 1);
+
+    // A single-VFO radio shows the last receive trace, so keeps the receive scale
+    SetDualVFOs(false);
+    modeSM.state_id = ModeSm_StateId_SSB_TRANSMIT;
+    EXPECT_EQ(GetSpectrumScale(), &displayScale[1]);
 }

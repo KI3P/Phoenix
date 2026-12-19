@@ -107,6 +107,13 @@ struct dispSc displayScale[] = {
     { "1 dB/", 200.0, 40}
 };
 
+// The transmit spectrum's vertical scale: 15 dB/div (one division is 20 px, so 20*10/15
+// pixels per 10 dB). Fixed, and independent of the receive setting (ED.spectrumScale),
+// so the transmitted signal's peaks and its opposite sideband / splatter fit on screen
+// together. Kept out of displayScale[]: the receive menu steps through that table and
+// the saved setting is an index into it.
+const struct dispSc txDisplayScale = { "15 dB/", 20.0f*10.0f/15.0f, 1 };
+
 const uint16_t gradient[] = {
   0x0, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7, 0x8, 0x9,
   0x10, 0x1F, 0x11F, 0x19F, 0x23F, 0x2BF, 0x33F, 0x3BF, 0x43F, 0x4BF,
@@ -142,6 +149,13 @@ bool ShowingTransmitSpectrum(void){
  */
 uint32_t GetDisplayZoom(void){
     return ShowingTransmitSpectrum() ? RXTXZoom : ED.spectrum_zoom;
+}
+
+/**
+ * Get the vertical scale (dB/div) the spectrum is currently drawn with.
+ */
+const struct dispSc *GetSpectrumScale(void){
+    return ShowingTransmitSpectrum() ? &txDisplayScale : &displayScale[ED.spectrumScale];
 }
 
 /**
@@ -542,7 +556,7 @@ void ShowBandwidth() {
 
     tft.setCursor(PaneSpectrum.x0+5, FILTER_PARAMETERS_Y);
     tft.fillRect(PaneSpectrum.x0+5,FILTER_PARAMETERS_Y,8*tft.getFontWidth(),tft.getFontHeight(),RA8875_BLACK);
-    tft.print(displayScale[ED.spectrumScale].dbText);
+    tft.print(GetSpectrumScale()->dbText);
 
     sprintf(buff,"%2.1fkHz",(float32_t)(bands[ED.currentBand[ED.activeVFO]].FLoCut_Hz / 1000.0f));
     tft.setCursor(FILTER_PARAMETERS_X, FILTER_PARAMETERS_Y);
@@ -678,8 +692,9 @@ static int16_t pixelmax = 0; // used by ED.spectrumFloorAuto
  *  (-124+RECEIVE_POWER_OFFSET)/10 = -3.087
  */
 FASTRUN int16_t pixelnew(uint32_t i){
-    int16_t zeroPoint = -1*(int16_t)((-124.0 - RECEIVE_POWER_OFFSET)/10.0*displayScale[ED.spectrumScale].dBScale);
-    int16_t result = zeroPoint+(int16_t)(displayScale[ED.spectrumScale].dBScale*psdnew[i]);
+    float32_t dBScale = GetSpectrumScale()->dBScale;
+    int16_t zeroPoint = -1*(int16_t)((-124.0 - RECEIVE_POWER_OFFSET)/10.0*dBScale);
+    int16_t result = zeroPoint+(int16_t)(dBScale*psdnew[i]);
     return result;
 }
 

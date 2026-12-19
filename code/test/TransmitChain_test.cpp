@@ -2120,3 +2120,66 @@ TEST_F(TXAudioSourceTest, MicrophoneMenuItemCyclesTheSourceAndItsLabel){
     EXPECT_EQ(GetTXAudioSource(), TX_SOURCE_MIC);
     EXPECT_STREQ(item.label, "TX src: Microphone");
 }
+
+/**
+ * TransmitReceiveProcessing applies TX_SPECTRUM_ATTENUATION_DB to the transmit
+ * spectrum. Run the same tone through it and through the same chain without the
+ * attenuation: the peak must sit exactly that much lower (psdnew is log10 of power,
+ * so 10 dB = 1.0).
+ */
+TEST(TransmitChain, TransmitReceiveProcessingAttenuatesTheSpectrum){
+    const uint32_t Nsamples = 2048 * 4;
+    const float32_t sampleRate_Hz = 192000;
+    const float32_t tone_Hz = 3000.0;
+    static int16_t testI[2048*4];
+    static int16_t testQ[2048*4];
+    for (uint32_t i = 0; i < Nsamples; i++){
+        testI[i] = (int16_t)(0.5f * cos(TWO_PI * tone_Hz * (float)i / sampleRate_Hz) * 32767.0f);
+        testQ[i] = (int16_t)(0.5f * sin(TWO_PI * tone_Hz * (float)i / sampleRate_Hz) * 32767.0f);
+    }
+    modeSM.state_id = ModeSm_StateId_SSB_TRANSMIT;
+    auto peak = [](){
+        float32_t m = -1e10;
+        for (int i = 0; i < SPECTRUM_RES; i++) if (psdnew[i] > m) m = psdnew[i];
+        return m;
+    };
+
+    // Reference: the transmit spectrum chain without the attenuation
+    Q_in_L.setChannel(0, testI);
+    Q_in_R.setChannel(1, testQ);
+    Q_in_L.clear();
+    Q_in_R.clear();
+    ResetPSD();
+    psdupdated = false;
+    static ReceiveFilterConfig ref;
+    InitializeFilters(RXTXZoom, &ref);
+    static float32_t bufI[READ_BUFFER_SIZE], bufQ[READ_BUFFER_SIZE];
+    for (int i = 0; i < 3; i++){
+        DataBlock d;
+        d.I = bufI;
+        d.Q = bufQ;
+        ASSERT_EQ(ReadIQInputBuffer(&d), 0);
+        float32_t *tmp = d.I; d.I = d.Q; d.Q = tmp; // same I/Q swap
+        ApplyRFGain(&d, ED.rfGainAllBands_dB, bands[ED.currentBand[ED.activeVFO]].RFgain_dB);
+        ApplyIQCorrection(&d, ED.IQAmpCorrectionFactor[ED.currentBand[ED.activeVFO]],
+                              ED.IQPhaseCorrectionFactor[ED.currentBand[ED.activeVFO]]);
+        ZoomFFTExe(&d, RXTXZoom, &ref);
+    }
+    ASSERT_TRUE(psdupdated);
+    float32_t refPeak = peak();
+
+    // The same input through TransmitReceiveProcessing
+    Q_in_L.setChannel(0, testI);
+    Q_in_R.setChannel(1, testQ);
+    Q_in_L.clear();
+    Q_in_R.clear();
+    ResetPSD();
+    psdupdated = false;
+    InitializeFilters(RXTXZoom, &RXTXfilters);
+    for (int i = 0; i < 3; i++)
+        TransmitReceiveProcessing();
+    ASSERT_TRUE(psdupdated);
+    float32_t txPeak = peak();
+
+    EXPECT_NEAR(refPeak - txPeak, TX_SPECTRUM_ATTENUATION_DB / 10.0f, 0.02);
+}
