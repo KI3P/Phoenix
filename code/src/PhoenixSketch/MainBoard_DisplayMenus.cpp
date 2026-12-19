@@ -616,6 +616,12 @@ void ScaleUpdated(void){
     PaneSpectrum.stale = true;
 }
 
+VariableParameter spectrumgrid = {
+    .variable = &ED.spectrumGrid,
+    .type = TYPE_BOOL,
+    .limits = {.b = {.min = false, .max = true, .step = 1}}
+};
+
 void EnableAutonoisefloor(void){
     ED.spectrumFloorAuto = 1;
 }
@@ -623,11 +629,12 @@ void DisableAutonoisefloor(void){
     ED.spectrumFloorAuto = 0;
 }
 
-struct SecondaryMenuOption DisplayOptions[4] = {
+struct SecondaryMenuOption DisplayOptions[5] = {
     "Auto spectrum floor", functionOption, NULL, (void *)EnableAutonoisefloor, NULL,
     "Manual spectrum floor", functionOption, NULL, (void *)DisableAutonoisefloor, NULL,
     "Spectrum floor", variableOption, &spectrumfloor, NULL, NULL,
     "Spectrum scale", variableOption, &spectrumscale, NULL, (void *)ScaleUpdated,
+    "Spectrum grid", variableOption, &spectrumgrid, NULL, (void *)ScaleUpdated,
 };
 
 // EEPROM Menu

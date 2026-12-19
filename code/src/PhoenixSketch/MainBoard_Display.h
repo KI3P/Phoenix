@@ -244,6 +244,26 @@ uint8_t GetSpectrumLevelTickCount(void);
 void DrawSpectrumLevelAxis(void);
 
 /**
+ * @brief Frequencies (kHz) of the spectrum's frequency-scale ticks
+ * @param f_kHz Receives up to maxTicks tick frequencies
+ * @param maxTicks Size of f_kHz
+ * @param step_kHz If not NULL, receives the step between ticks
+ * @return Number of ticks written
+ */
+uint8_t GetFrequencyTicks(double *f_kHz, uint8_t maxTicks, double *step_kHz);
+
+/**
+ * @brief Draw the frequency labels and ticks along the bottom of the spectrum
+ */
+void DrawFrequencyBarValue(void);
+
+/**
+ * @brief Draw the spectrum grid (lines at the level and frequency ticks) if
+ *        ED.spectrumGrid is on
+ */
+void DrawSpectrumGrid(void);
+
+/**
  * @brief Frequency at the center, lower and upper edges of the spectrum display
  * @note Follow the transmit spectrum's center and zoom while ShowingTransmitSpectrum()
  */

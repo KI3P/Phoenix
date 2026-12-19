@@ -465,6 +465,11 @@ uint16_t spectrum_x = 10;
 uint16_t FILTER_PARAMETERS_X = PaneSpectrum.x0 + PaneSpectrum.width / 3;
 uint16_t FILTER_PARAMETERS_Y = PaneSpectrum.y0+1;
 #define FILTER_WIN 0x10
+// Spectrum grid: a dim grey. The display runs at 8 bits per pixel (RGB332); this maps
+// to (2,2,1) of (7,7,3) whether the 565 value is rounded or truncated down to it.
+#define SPECTRUM_GRID_COLOR 0x4A4A
+// Room for the frequency ticks: about 8 divisions, at most 13 ticks across the span
+#define MAX_FREQUENCY_TICKS 16
 
 // Spectrum data buffers
 uint16_t pixelold[MAX_WATERFALL_WIDTH];
@@ -535,6 +540,7 @@ FASTRUN void DrawBandWidthIndicatorBar(void){
     tft.fillRect(0, SPECTRUM_TOP_Y + 20, MAX_WATERFALL_WIDTH+PaneSpectrum.x0, SPECTRUM_HEIGHT - 20, RA8875_BLACK);
     tft.writeTo(L2);
     StampTuningBar();
+    DrawSpectrumGrid(); // over the bar, under the trace drawn after it
 }
 
 /**
@@ -574,6 +580,37 @@ void ShowBandwidth() {
 }
 
 /**
+ * Frequencies of the spectrum's frequency-scale ticks, in kHz: multiples of a "nice"
+ * step (1/2/5 x 10^n kHz) giving roughly 8 divisions, from the lower edge of the
+ * display to the upper edge. Shared by the frequency labels and the grid so the
+ * grid lines sit on the ticks.
+ *
+ * @param f_kHz Receives up to maxTicks tick frequencies
+ * @param maxTicks Size of f_kHz
+ * @param step_kHz If not NULL, receives the step between ticks
+ * @return Number of ticks written to f_kHz
+ */
+uint8_t GetFrequencyTicks(double *f_kHz, uint8_t maxTicks, double *step_kHz){
+    int64_t lower_Hz = GetLowerFreq_Hz();
+    int64_t upper_Hz = GetUpperFreq_Hz();
+    double span_kHz = (double)(upper_Hz - lower_Hz) / 1000.0;
+
+    // Choose a "nice" label step (1/2/5 x 10^n kHz) giving roughly 8 divisions.
+    double raw = span_kHz / 8.0;
+    double mag = pow(10.0, floor(log10(raw)));
+    double norm = raw / mag;
+    double step = (norm < 1.5 ? 1.0 : (norm < 3.0 ? 2.0 : (norm < 7.0 ? 5.0 : 10.0))) * mag;
+    if (step_kHz != NULL) *step_kHz = step;
+
+    // First tick at or above the lower edge, snapped to the step.
+    double first_kHz = ceil((double)lower_Hz / 1000.0 / step) * step;
+    uint8_t n = 0;
+    for (double f = first_kHz; f * 1000.0 <= (double)upper_Hz && n < maxTicks; f += step)
+        f_kHz[n++] = f;
+    return n;
+}
+
+/**
  * Draw frequency labels along the bottom of the spectrum display.
  */
 void DrawFrequencyBarValue(void) {
@@ -593,22 +630,14 @@ void DrawFrequencyBarValue(void) {
     // mapping the spectrum trace uses - so ticks stay aligned with the trace at any
     // sample rate. (The previous version used a hand-tuned fixed pixel table and a
     // non-round label step, which drifted at sample rates other than 192 ksps.)
-    int64_t lower_Hz = GetLowerFreq_Hz();
-    int64_t upper_Hz = GetUpperFreq_Hz();
     int64_t center_Hz = GetCenterFreq_Hz();
-    double span_kHz = (double)(upper_Hz - lower_Hz) / 1000.0;
-
-    // Choose a "nice" label step (1/2/5 x 10^n kHz) giving roughly 8 divisions.
-    double raw = span_kHz / 8.0;
-    double mag = pow(10.0, floor(log10(raw)));
-    double norm = raw / mag;
-    double step_kHz = (norm < 1.5 ? 1.0 : (norm < 3.0 ? 2.0 : (norm < 7.0 ? 5.0 : 10.0))) * mag;
+    double ticks_kHz[MAX_FREQUENCY_TICKS];
+    double step_kHz;
+    uint8_t nticks = GetFrequencyTicks(ticks_kHz, MAX_FREQUENCY_TICKS, &step_kHz);
 
     int charW = tft.getFontWidth();
-    // First labelled frequency at or above the lower edge, snapped to the step.
-    double first_kHz = ceil((double)lower_Hz / 1000.0 / step_kHz) * step_kHz;
-
-    for (double f_kHz = first_kHz; f_kHz * 1000.0 <= (double)upper_Hz; f_kHz += step_kHz) {
+    for (uint8_t i = 0; i < nticks; i++) {
+        double f_kHz = ticks_kHz[i];
         int64_t f_Hz = (int64_t)llround(f_kHz * 1000.0);
         int16_t px = SPECTRUM_LEFT_X + FreqToBin(f_Hz);
 
@@ -698,6 +727,33 @@ void DrawSpectrumLevelAxis(void){
         if (ty < SPECTRUM_TOP_Y + 20) ty = SPECTRUM_TOP_Y + 20;
         tft.setCursor(labelX, ty);
         tft.print(txt);
+    }
+}
+
+/**
+ * Draw the spectrum grid, if it is turned on (ED.spectrumGrid, Display menu): a dim
+ * horizontal line across the trace area at each level tick above the bottom, and a
+ * vertical line at each frequency tick. Draws on the currently selected layer.
+ *
+ * Called after the filter bar is stamped and before the trace is drawn, every sweep
+ * (the sweep-start clear erases it), so the grid shows through the bar and the trace
+ * draws over it.
+ */
+FASTRUN void DrawSpectrumGrid(void){
+    if (!ED.spectrumGrid) return;
+    const int16_t top = SPECTRUM_TOP_Y + 20; // top of the trace area
+
+    uint8_t nlevels = GetSpectrumLevelTickCount();
+    for (uint8_t k = 1; k < nlevels; k++) // k = 0 is the frame's bottom edge
+        tft.drawFastHLine(SPECTRUM_LEFT_X, SPECTRUM_LEVEL_ZERO_Y - k*SPECTRUM_DIVISION_PX,
+                          MAX_WATERFALL_WIDTH, SPECTRUM_GRID_COLOR);
+
+    double ticks_kHz[MAX_FREQUENCY_TICKS];
+    uint8_t nfreq = GetFrequencyTicks(ticks_kHz, MAX_FREQUENCY_TICKS, NULL);
+    for (uint8_t i = 0; i < nfreq; i++){
+        int16_t px = FreqToBin((int64_t)llround(ticks_kHz[i] * 1000.0));
+        if (px <= 0 || px >= MAX_WATERFALL_WIDTH) continue; // on the frame
+        tft.drawFastVLine(SPECTRUM_LEFT_X + px, top, SPECTRUM_LEVEL_ZERO_Y - top, SPECTRUM_GRID_COLOR);
     }
 }
 
@@ -955,6 +1011,7 @@ FASTRUN void RedrawFrozenSpectrumWithBar(void){
     // Stamp the bar at the new tuned frequency directly on the visible layer.
     tft.writeTo(L1);
     StampTuningBar();
+    DrawSpectrumGrid();
 }
 #endif
 

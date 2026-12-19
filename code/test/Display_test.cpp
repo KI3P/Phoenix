@@ -3232,3 +3232,64 @@ TEST_F(SpectrumScaleTest, LevelScaleLabelsAreRightOfTheSpectrum) {
         EXPECT_FALSE(RA8875PrintLogEntry(i).customFont) << "label " << i;
     }
 }
+
+// ================== SPECTRUM GRID ==================
+extern struct SecondaryMenuOption DisplayOptions[5];
+
+TEST(SpectrumGrid, DisplayMenuHasAGridToggle) {
+    const SecondaryMenuOption *grid = nullptr;
+    for (int i = 0; i < 5; i++)
+        if (strcmp(DisplayOptions[i].label, "Spectrum grid") == 0) grid = &DisplayOptions[i];
+    ASSERT_NE(grid, nullptr);
+    EXPECT_EQ(grid->action, variableOption);
+    ASSERT_NE(grid->varPam, nullptr);
+    EXPECT_EQ(grid->varPam->type, TYPE_BOOL);
+    EXPECT_EQ(grid->varPam->variable, (void *)&ED.spectrumGrid);
+    EXPECT_NE(grid->postUpdateFunc, nullptr); // redraws the spectrum overlay
+
+    bool saved = ED.spectrumGrid;
+    ED.spectrumGrid = false;
+    IncrementVariable(grid->varPam);
+    EXPECT_TRUE(ED.spectrumGrid);
+    DecrementVariable(grid->varPam);
+    EXPECT_FALSE(ED.spectrumGrid);
+    ED.spectrumGrid = saved;
+}
+
+TEST(SpectrumGrid, SettingRoundTripsThroughStorage) {
+    bool saved = ED.spectrumGrid;
+    InitializeStorage();
+    ED.spectrumGrid = true;
+    SaveDataToStorage(false);
+    ED.spectrumGrid = false;
+    RestoreDataFromStorage();
+    EXPECT_TRUE(ED.spectrumGrid);
+    ED.spectrumGrid = false;
+    SaveDataToStorage(false);
+    ED.spectrumGrid = true;
+    RestoreDataFromStorage();
+    EXPECT_FALSE(ED.spectrumGrid);
+    ED.spectrumGrid = saved;
+}
+
+TEST_F(SpectrumScaleTest, FrequencyTicksAreEvenlySpacedInsideTheDisplay) {
+    SetDualVFOs(true);
+    for (ModeSm_StateId st : {ModeSm_StateId_SSB_RECEIVE, ModeSm_StateId_SSB_TRANSMIT}){
+        modeSM.state_id = st;
+        for (uint32_t z = SPECTRUM_ZOOM_MIN; z <= SPECTRUM_ZOOM_MAX; z++){
+            ED.spectrum_zoom = z;
+            double f[16], step;
+            uint8_t n = GetFrequencyTicks(f, 16, &step);
+            ASSERT_GE(n, 4) << "zoom " << z;
+            for (uint8_t i = 0; i < n; i++){
+                EXPECT_GE(f[i]*1000.0, (double)GetLowerFreq_Hz() - 1e-3) << "zoom " << z;
+                EXPECT_LE(f[i]*1000.0, (double)GetUpperFreq_Hz() + 1e-3) << "zoom " << z;
+                if (i > 0) EXPECT_NEAR(f[i] - f[i-1], step, 1e-9) << "zoom " << z;
+            }
+            // The frequency labels are drawn at these same ticks
+            RA8875ClearPrintLog();
+            DrawFrequencyBarValue();
+            EXPECT_EQ(RA8875PrintLogSize(), (unsigned)n) << "zoom " << z;
+        }
+    }
+}
