@@ -14,7 +14,7 @@
 #ifndef BUILDINFO_H
 #define BUILDINFO_H
 
-#define GIT_COMMIT_HASH "2a98f75"
+#define GIT_COMMIT_HASH "13df50f"
 #define BUILD_TIMESTAMP "2026-12-19 16:45:53"
 
 #endif // BUILDINFO_H

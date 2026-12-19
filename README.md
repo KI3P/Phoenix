@@ -63,6 +63,24 @@ The mapping of the buttons to various functions is defined in `code/src/PhoenixS
 
 # Version History
 
+## V1.7.0 Release Notes
+
+### Improvements
+
+- **The transmit spectrum shows the transmitted signal as it is.** On radios with dual clocks, the spectrum shown during SSB and digital-mode transmit is centred on the carrier at ×8 zoom, which shows the opposite sideband and any splatter. The frequency labels now follow it, and the blue bar shows the receive filter passband against the carrier; before, both were placed for the receive display, so the signal looked up to 8 times wider than it is and the bar was off by the fine tune offset. The trace is lowered by 10 dB and drawn at a fixed 15 dB/div so voice peaks stay on screen, independent of the receive dB/div setting.
+- **The transmit spectrum shows the transmitter's opposite sideband, not the receiver's.** The receiver that draws the transmit spectrum was tuned exactly to the carrier, so its own I/Q image of the transmitted signal fell on the transmitter's opposite sideband and swamped it: a whistle showed about 15 dB of opposite-sideband suppression on screen against 43 dB on a spectrum analyzer. The receiver is now tuned a quarter of the sample rate away from the carrier and the carrier shifted back to the centre, which keeps its image out of the display; the two measurements now agree.
+- **The waterfall keeps running while transmitting** on radios with dual clocks, drawn from the transmit spectrum. Radios with a single clock still freeze it, as they have no transmit spectrum.
+- **A level scale on the spectrum.** Ticks on the right of the spectrum every division, labelled in dB above the bottom of the trace, following the dB/div in use. To make room, the audio spectrum pane moves 5 pixels to the right.
+- **Optional spectrum grid.** Display menu → *Spectrum grid* draws lines across the spectrum at the level and frequency ticks. Off by default; saved with the other settings.
+
+### Bug Fixes
+
+- **Transmit spectrum traces piled up on radios with dual clocks.** During SSB transmit each new yellow trace was drawn on top of the previous ones instead of replacing them, filling the spectrum. The trace is now cleared every sweep in transmit, as in receive.
+
+### Under-the-Hood Changes
+
+- **Unit tests** for the transmit spectrum frequency scale, attenuation, dB/div, receiver tuning and image rejection, the level scale, the grid setting and menu entry, and the waterfall in transmit. The test display mock counts waterfall line writes.
+
 ## V1.6.2 Release Notes
 
 ### Bug Fixes
