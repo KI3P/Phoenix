@@ -32,7 +32,6 @@ static char *filename = nullptr;
 void SaveData(DataBlock *data, uint32_t suffix); // used by the unit tests
 static uint32_t swrTimer_ms = 0;
 
-#define RXTXZoom 3
 #define TXIQZOOM 3
 
 /**

@@ -52,9 +52,6 @@ void UpdateSetting(uint16_t charWidth, uint16_t charHeight, uint16_t xoffset,
                    char *labelText, uint8_t NLabelChars,
                    char *valueText, uint8_t NValueChars,
                    uint16_t yoffset, bool redrawFunction, bool redrawValue);
-int64_t GetCenterFreq_Hz();
-int64_t GetLowerFreq_Hz();
-int64_t GetUpperFreq_Hz();
 
 ///////////////////////////////////////////////////////////////////////////////
 // PANE DEFINITIONS (HOME SCREEN SPECIFIC)
@@ -131,9 +128,28 @@ const uint16_t gradient[] = {
 ///////////////////////////////////////////////////////////////////////////////
 
 /**
+ * True while the spectrum pane shows the transmit spectrum: a dual-VFO radio in SSB
+ * or DIGITAL transmit. TransmitReceiveProcessing() then computes the PSD centred on
+ * the transmit carrier at the fixed zoom RXTXZoom, not at ED.spectrum_zoom around the
+ * receive center, so the frequency scale has to follow it.
+ */
+bool ShowingTransmitSpectrum(void){
+    return IsSSBTransmit() && HasDualVFOs();
+}
+
+/**
+ * Get the zoom the spectrum currently on screen was computed at.
+ */
+uint32_t GetDisplayZoom(void){
+    return ShowingTransmitSpectrum() ? RXTXZoom : ED.spectrum_zoom;
+}
+
+/**
  * Get the center frequency for the spectrum display.
  */
 int64_t GetCenterFreq_Hz(){
+    if (ShowingTransmitSpectrum())
+        return GetTXRXFreq(ED.activeVFO); // the transmit carrier sits at the center bin
     if (ED.spectrum_zoom == 0)
         return ED.centerFreq_Hz[ED.activeVFO];
     else
@@ -144,14 +160,14 @@ int64_t GetCenterFreq_Hz(){
  * Get the lower edge frequency of the spectrum display.
  */
 int64_t GetLowerFreq_Hz(){
-    return GetCenterFreq_Hz()-SR[SampleRate].rate/(2*(1<<ED.spectrum_zoom));
+    return GetCenterFreq_Hz()-SR[SampleRate].rate/(2*(1<<GetDisplayZoom()));
 }
 
 /**
  * Get the upper edge frequency of the spectrum display.
  */
 int64_t GetUpperFreq_Hz(){
-    return GetCenterFreq_Hz()+SR[SampleRate].rate/(2*(1<<ED.spectrum_zoom));
+    return GetCenterFreq_Hz()+SR[SampleRate].rate/(2*(1<<GetDisplayZoom()));
 }
 
 
@@ -206,7 +222,7 @@ void UpdateSetting(uint16_t charWidth, uint16_t charHeight, uint16_t xoffset,
  * Convert a frequency in Hz to spectrum bin number
  */
 FASTRUN int16_t FreqToBin(int64_t freq_Hz){
-    int16_t val = SPECTRUM_RES*((float32_t)(freq_Hz - GetLowerFreq_Hz()) / (float32_t)(SR[SampleRate].rate/(1<<ED.spectrum_zoom)));
+    int16_t val = SPECTRUM_RES*((float32_t)(freq_Hz - GetLowerFreq_Hz()) / (float32_t)(SR[SampleRate].rate/(1<<GetDisplayZoom())));
     if (val < 0) val = 0;
     if (val > SPECTRUM_RES) val = SPECTRUM_RES;
     return val;
@@ -483,7 +499,7 @@ static void EffectivePassbandEdges_Hz(int32_t *low_Hz, int32_t *high_Hz){
  * Does not clear or switch layers - the caller owns the surface.
  */
 FASTRUN void StampTuningBar(void){
-    float32_t pixel_per_khz = ((1 << ED.spectrum_zoom) * SPECTRUM_RES * 1000.0 / SR[SampleRate].rate);
+    float32_t pixel_per_khz = ((1 << GetDisplayZoom()) * SPECTRUM_RES * 1000.0 / SR[SampleRate].rate);
     int16_t vline = SPECTRUM_LEFT_X + FreqToBin(GetTXRXFreq(ED.activeVFO));
 
     int32_t low_Hz, high_Hz;
@@ -860,6 +876,7 @@ static uint32_t oz = 8;
 static int64_t ocf = 0;
 static int64_t oft = 0;
 static ModulationType omd = IQ;
+static bool otxs = false; // whether the frequency scale was last drawn for the transmit spectrum
 
 /**
  * Render the RF spectrum display pane with waterfall.
@@ -896,7 +913,8 @@ void DrawSpectrumPane(void) {
     if ((oz != ED.spectrum_zoom) ||
         (ocf != ED.centerFreq_Hz[ED.activeVFO]) ||
         (oft != ED.fineTuneFreq_Hz[ED.activeVFO]) ||
-        (omd != ED.modulation[ED.activeVFO])){
+        (omd != ED.modulation[ED.activeVFO]) ||
+        (otxs != ShowingTransmitSpectrum())){ // the scale changes on entering/leaving transmit
         PaneSpectrum.stale = true;
     }
 
@@ -925,6 +943,7 @@ void DrawSpectrumPane(void) {
     ocf = ED.centerFreq_Hz[ED.activeVFO];
     oft = ED.fineTuneFreq_Hz[ED.activeVFO];
     omd = ED.modulation[ED.activeVFO];
+    otxs = ShowingTransmitSpectrum();
     tft.writeTo(L2);
     DrawFrequencyBarValue();
     DrawBandWidthIndicatorBar();

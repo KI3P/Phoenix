@@ -204,6 +204,32 @@ void InitializeDisplay(void);
 void DrawHome(void);
 
 /**
+ * @brief True while the home spectrum shows the transmit spectrum
+ * @note Dual-VFO radio in SSB or DIGITAL transmit. The PSD is then centred on the
+ *       transmit carrier at zoom RXTXZoom (see TransmitReceiveProcessing())
+ */
+bool ShowingTransmitSpectrum(void);
+
+/**
+ * @brief Zoom the spectrum currently on screen was computed at
+ * @return RXTXZoom while ShowingTransmitSpectrum(), otherwise ED.spectrum_zoom
+ */
+uint32_t GetDisplayZoom(void);
+
+/**
+ * @brief Frequency at the center, lower and upper edges of the spectrum display
+ * @note Follow the transmit spectrum's center and zoom while ShowingTransmitSpectrum()
+ */
+int64_t GetCenterFreq_Hz(void);
+int64_t GetLowerFreq_Hz(void);
+int64_t GetUpperFreq_Hz(void);
+
+/**
+ * @brief Spectrum pixel column (0 to SPECTRUM_RES) of a frequency on the display
+ */
+int16_t FreqToBin(int64_t freq_Hz);
+
+/**
  * @brief Draw startup splash screen with logo and version
  * @note Displayed briefly during system initialization
  * @note Shows Phoenix SDR branding and firmware version

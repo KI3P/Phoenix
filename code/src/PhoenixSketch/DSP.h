@@ -63,8 +63,17 @@ void PerformSignalProcessing(void);
 DataBlock * ReceiveProcessing(const char *fname);
 
 /**
+ * Spectrum zoom used for the transmit spectrum (x8). TransmitReceiveProcessing() computes
+ * the PSD at this zoom, centred on the carrier, whatever ED.spectrum_zoom is set to: x8
+ * shows the opposite sideband and any splatter at a useful scale. The home screen's
+ * spectrum scale follows it while transmitting.
+ */
+#define RXTXZoom SPECTRUM_ZOOM_8
+
+/**
  * @brief Special version of receive signal processing chain used during transmit
  * @note Truncated version of RX chain that only computes the PSD for display purposes, no audio demod
+ * @note The PSD is centred on the transmit carrier at zoom RXTXZoom
  */
 void TransmitReceiveProcessing(void);
 

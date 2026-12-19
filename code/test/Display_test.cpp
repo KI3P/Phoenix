@@ -3070,3 +3070,95 @@ TEST(SWRPanePower, FormatsOneDecimalBelowTenWatts){
     FormatPowerReading(buf, sizeof(buf), "AVG", -1.0f, false);
     EXPECT_STREQ(buf, "AVG 0.0W");
 }
+
+// ================== SPECTRUM FREQUENCY SCALE ==================
+// In SSB/DIGITAL transmit a dual-VFO radio computes the spectrum centred on the
+// transmit carrier at the fixed zoom RXTXZoom (TransmitReceiveProcessing()), not at
+// ED.spectrum_zoom around the receive center. The frequency labels and the receive
+// filter bar are placed with GetCenterFreq_Hz()/FreqToBin(), so these must follow it.
+class SpectrumScaleTest : public ::testing::Test {
+protected:
+    ModeSm_StateId savedState;
+    bool savedDual;
+    uint32_t savedZoom;
+    int64_t savedCenter, savedFine;
+    const int64_t C = 14250000;  // center (receive LO) frequency
+    const int64_t FT = 3000;     // fine tune offset
+
+    void SetUp() override {
+        savedState = modeSM.state_id;
+        savedDual = HasDualVFOs();
+        savedZoom = ED.spectrum_zoom;
+        savedCenter = ED.centerFreq_Hz[ED.activeVFO];
+        savedFine = ED.fineTuneFreq_Hz[ED.activeVFO];
+        ED.centerFreq_Hz[ED.activeVFO] = C;
+        ED.fineTuneFreq_Hz[ED.activeVFO] = FT;
+        ED.spectrum_zoom = SPECTRUM_ZOOM_2;
+    }
+    void TearDown() override {
+        modeSM.state_id = savedState;
+        SetDualVFOs(savedDual);
+        ED.spectrum_zoom = savedZoom;
+        ED.centerFreq_Hz[ED.activeVFO] = savedCenter;
+        ED.fineTuneFreq_Hz[ED.activeVFO] = savedFine;
+    }
+    int64_t Fs() { return SR[SampleRate].rate; }
+};
+
+TEST_F(SpectrumScaleTest, ReceiveUsesTheReceiveCenterAndZoom) {
+    SetDualVFOs(true);
+    modeSM.state_id = ModeSm_StateId_SSB_RECEIVE;
+    EXPECT_FALSE(ShowingTransmitSpectrum());
+    EXPECT_EQ(GetDisplayZoom(), (uint32_t)SPECTRUM_ZOOM_2);
+    EXPECT_EQ(GetCenterFreq_Hz(), C - Fs()/4);
+    EXPECT_EQ(GetUpperFreq_Hz() - GetLowerFreq_Hz(), Fs()/2);
+}
+
+TEST_F(SpectrumScaleTest, DualVFOSSBTransmitCentresOnTheCarrierAtTransmitZoom) {
+    SetDualVFOs(true);
+    modeSM.state_id = ModeSm_StateId_SSB_TRANSMIT;
+    int64_t T = GetTXRXFreq(ED.activeVFO);
+    ASSERT_EQ(T, C - FT - Fs()/4);
+
+    EXPECT_TRUE(ShowingTransmitSpectrum());
+    EXPECT_EQ(GetDisplayZoom(), (uint32_t)RXTXZoom);
+    EXPECT_EQ(GetCenterFreq_Hz(), T);
+    EXPECT_EQ(GetLowerFreq_Hz(), T - Fs()/(2*(1 << RXTXZoom)));
+    EXPECT_EQ(GetUpperFreq_Hz(), T + Fs()/(2*(1 << RXTXZoom)));
+
+    // The carrier is in the center bin of the transmit PSD, whatever the fine tune
+    EXPECT_EQ(FreqToBin(T), SPECTRUM_RES/2);
+    // and an offset from it is scaled at the transmit zoom (Fs/8 across SPECTRUM_RES)
+    double binsPerHz = (double)SPECTRUM_RES / ((double)Fs() / (1 << RXTXZoom));
+    EXPECT_NEAR(FreqToBin(T + 2000), SPECTRUM_RES/2 + 2000*binsPerHz, 1.0);
+    EXPECT_NEAR(FreqToBin(T - 2000), SPECTRUM_RES/2 - 2000*binsPerHz, 1.0);
+}
+
+TEST_F(SpectrumScaleTest, TransmitScaleDoesNotDependOnTheReceiveZoom) {
+    SetDualVFOs(true);
+    modeSM.state_id = ModeSm_StateId_SSB_TRANSMIT;
+    int64_t T = GetTXRXFreq(ED.activeVFO);
+    for (uint32_t z = SPECTRUM_ZOOM_MIN; z <= SPECTRUM_ZOOM_MAX; z++) {
+        ED.spectrum_zoom = z;
+        EXPECT_EQ(GetCenterFreq_Hz(), T) << "zoom " << z;
+        EXPECT_EQ(GetUpperFreq_Hz() - GetLowerFreq_Hz(), Fs()/(1 << RXTXZoom)) << "zoom " << z;
+    }
+}
+
+TEST_F(SpectrumScaleTest, DualVFODigitalTransmitAlsoUsesTheTransmitScale) {
+    SetDualVFOs(true);
+    modeSM.state_id = ModeSm_StateId_DIGITAL_TRANSMIT;
+    EXPECT_TRUE(ShowingTransmitSpectrum());
+    EXPECT_EQ(GetCenterFreq_Hz(), GetTXRXFreq(ED.activeVFO));
+    EXPECT_EQ(GetDisplayZoom(), (uint32_t)RXTXZoom);
+}
+
+TEST_F(SpectrumScaleTest, SingleVFOTransmitKeepsTheReceiveScale) {
+    // A single-VFO radio computes no spectrum while transmitting, so the last receive
+    // trace stays on screen and keeps its receive scale
+    SetDualVFOs(false);
+    modeSM.state_id = ModeSm_StateId_SSB_TRANSMIT;
+    EXPECT_FALSE(ShowingTransmitSpectrum());
+    EXPECT_EQ(GetDisplayZoom(), (uint32_t)SPECTRUM_ZOOM_2);
+    EXPECT_EQ(GetCenterFreq_Hz(), C - Fs()/4);
+}
