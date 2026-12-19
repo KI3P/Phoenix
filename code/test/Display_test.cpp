@@ -3293,3 +3293,34 @@ TEST_F(SpectrumScaleTest, FrequencyTicksAreEvenlySpacedInsideTheDisplay) {
         }
     }
 }
+
+// ================== WATERFALL IN TRANSMIT ==================
+// ShowSpectrum() draws one of NCHUNKS (6) chunks per call and adds a waterfall line
+// every second sweep. 30 calls is at least 4 complete sweeps from any starting chunk.
+static unsigned WaterfallLinesAfterSweeps(void){
+    RA8875ClearWriteRectCount();
+    for (int i = 0; i < 30; i++)
+        ShowSpectrum();
+    return RA8875WriteRectCount();
+}
+
+TEST_F(SpectrumScaleTest, WaterfallScrollsInReceive) {
+    SetDualVFOs(true);
+    modeSM.state_id = ModeSm_StateId_SSB_RECEIVE;
+    EXPECT_GE(WaterfallLinesAfterSweeps(), 2u);
+}
+
+TEST_F(SpectrumScaleTest, DualVFOWaterfallKeepsScrollingInTransmit) {
+    SetDualVFOs(true);
+    modeSM.state_id = ModeSm_StateId_SSB_TRANSMIT;
+    EXPECT_GE(WaterfallLinesAfterSweeps(), 2u);
+    modeSM.state_id = ModeSm_StateId_DIGITAL_TRANSMIT;
+    EXPECT_GE(WaterfallLinesAfterSweeps(), 2u);
+}
+
+TEST_F(SpectrumScaleTest, SingleVFOWaterfallStaysFrozenInTransmit) {
+    // No transmit spectrum to draw from
+    SetDualVFOs(false);
+    modeSM.state_id = ModeSm_StateId_SSB_TRANSMIT;
+    EXPECT_EQ(WaterfallLinesAfterSweeps(), 0u);
+}

@@ -264,6 +264,12 @@ void DrawFrequencyBarValue(void);
 void DrawSpectrumGrid(void);
 
 /**
+ * @brief Draw the next chunk of the spectrum trace (and, at the end of a sweep, publish
+ *        it and add a waterfall line)
+ */
+void ShowSpectrum(void);
+
+/**
  * @brief Frequency at the center, lower and upper edges of the spectrum display
  * @note Follow the transmit spectrum's center and zoom while ShowingTransmitSpectrum()
  */

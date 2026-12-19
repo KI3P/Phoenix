@@ -879,9 +879,12 @@ FASTRUN void ShowSpectrum(void){
     // The small audio-spectrum + S-meter redraw is a separate, low-priority display element costing
     // ~13 ms/frame, so it is throttled to every AUDIO_SPECTRUM_DECIMATE-th frame to free real-time
     // budget for the main spectrum/waterfall. The waterfall colour computation is NOT throttled.
+    // In transmit the audio spectrum and S-meter are not drawn, but a dual-VFO radio, which
+    // has a transmit spectrum to show, keeps drawing the waterfall from it.
     tft.writeTo(L1);
-    if (!IsSSBTransmit()){
-        bool drawAudioSpectrum = (spectrumFrameCtr % AUDIO_SPECTRUM_DECIMATE) == 0;
+    bool transmitting = IsSSBTransmit();
+    if (!transmitting || ShowingTransmitSpectrum()){
+        bool drawAudioSpectrum = !transmitting && (spectrumFrameCtr % AUDIO_SPECTRUM_DECIMATE) == 0;
         for (int16_t xb = x1_start + 1; xb <= x1; xb++){
             if (drawAudioSpectrum && xb < 128) {
                 tft.drawFastVLine(PaneAudioSpectrum.x0 + 2 + 2*xb, PaneAudioSpectrum.y0+2,
@@ -924,22 +927,27 @@ FASTRUN void ShowSpectrum(void){
                      SPECTRUM_LEFT_X, SPECTRUM_TOP_Y + 20, 2, 1);
         while (tft.readStatus()) ;
 
-        if (IsSSBTransmit()){
-            tft.writeTo(L1);
-            return; // don't do the rest of these steps in transmit mode
-        }
-
-        // if we're shifting the spectrum automatically, update the adjustment
-        if (ED.spectrumFloorAuto){
-            // our adjustment puts pixelmax (which is minimum power) at the bottom
-            newadjust = float32_t(SPECTRUM_TOP_Y + SPECTRUM_HEIGHT - pixelmax);
-            adjustment = 0.8*adjustment + 0.2*newadjust;
+        if (transmitting){
+            // Keep the receive floor settings out of transmit: no auto floor update, and
+            // drop the transmit sweep's minimum so it does not steer the next receive one
             pixelmax = 0;
+            if (!ShowingTransmitSpectrum()){
+                tft.writeTo(L1);
+                return; // no transmit spectrum, so no waterfall line to add
+            }
         } else {
-            adjustment = 0.0;
+            // if we're shifting the spectrum automatically, update the adjustment
+            if (ED.spectrumFloorAuto){
+                // our adjustment puts pixelmax (which is minimum power) at the bottom
+                newadjust = float32_t(SPECTRUM_TOP_Y + SPECTRUM_HEIGHT - pixelmax);
+                adjustment = 0.8*adjustment + 0.2*newadjust;
+                pixelmax = 0;
+            } else {
+                adjustment = 0.0;
+            }
+            // In case spectrumNoiseFloor was changed
+            offset = (SPECTRUM_TOP_Y+SPECTRUM_HEIGHT-ED.spectrumNoiseFloor[ED.currentBand[ED.activeVFO]]);
         }
-        // In case spectrumNoiseFloor was changed
-        offset = (SPECTRUM_TOP_Y+SPECTRUM_HEIGHT-ED.spectrumNoiseFloor[ED.currentBand[ED.activeVFO]]);
 
         // EXPERIMENT: scroll the waterfall only every WATERFALL_DECIMATE-th frame (phase-offset
         // from the audio-spectrum throttle so the two heavy ops fall on alternate frames). The
