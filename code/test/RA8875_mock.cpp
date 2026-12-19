@@ -192,8 +192,14 @@ bool RA8875::readStatus() {
     return false;
 }
 
+// Test instrumentation: counts writeRect() calls (each waterfall line is one)
+static unsigned writeRectCount = 0;
+void RA8875ClearWriteRectCount() { writeRectCount = 0; }
+unsigned RA8875WriteRectCount() { return writeRectCount; }
+
 void RA8875::writeRect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint16_t* data) {
     // Mock implementation - write a rectangular array of pixels
+    writeRectCount++;
 }
 
 void RA8875::updateScreen() {

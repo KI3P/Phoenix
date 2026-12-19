@@ -55,7 +55,7 @@ struct Rectangle {
  */
 struct dispSc {
     const char *dbText;           ///< Text label for this scale (e.g., "10dB/div")
-    float32_t dBScale;            ///< Number of dB per division
+    float32_t dBScale;            ///< Pixels per 10 dB (one division is 20 px)
     uint16_t pixelsPerDB;         ///< Pixel height per dB
 };
 
@@ -202,6 +202,85 @@ void InitializeDisplay(void);
  * @note This is the primary screen shown during normal radio operation
  */
 void DrawHome(void);
+
+/**
+ * @brief True while the home spectrum shows the transmit spectrum
+ * @note Dual-VFO radio in SSB or DIGITAL transmit. The PSD is then centred on the
+ *       transmit carrier at zoom RXTXZoom (see TransmitReceiveProcessing())
+ */
+bool ShowingTransmitSpectrum(void);
+
+/**
+ * @brief Zoom the spectrum currently on screen was computed at
+ * @return RXTXZoom while ShowingTransmitSpectrum(), otherwise ED.spectrum_zoom
+ */
+uint32_t GetDisplayZoom(void);
+
+/**
+ * @brief Vertical scale (dB/div) the spectrum is currently drawn with
+ * @return The fixed 15 dB/div transmit scale while ShowingTransmitSpectrum(),
+ *         otherwise displayScale[ED.spectrumScale]
+ */
+const struct dispSc *GetSpectrumScale(void);
+
+/**
+ * @brief Height in pixels, above the -124 dBm line, of spectrum bin i
+ */
+int16_t pixelnew(uint32_t i);
+
+/**
+ * @brief dB per division (20 px) of the spectrum currently on screen
+ */
+float32_t GetSpectrumDBPerDivision(void);
+
+/**
+ * @brief Number of level ticks on the spectrum's right-hand scale (0 dB at the bottom)
+ */
+uint8_t GetSpectrumLevelTickCount(void);
+
+/**
+ * @brief Draw the level scale (ticks and dB labels) on the right of the spectrum
+ */
+void DrawSpectrumLevelAxis(void);
+
+/**
+ * @brief Frequencies (kHz) of the spectrum's frequency-scale ticks
+ * @param f_kHz Receives up to maxTicks tick frequencies
+ * @param maxTicks Size of f_kHz
+ * @param step_kHz If not NULL, receives the step between ticks
+ * @return Number of ticks written
+ */
+uint8_t GetFrequencyTicks(double *f_kHz, uint8_t maxTicks, double *step_kHz);
+
+/**
+ * @brief Draw the frequency labels and ticks along the bottom of the spectrum
+ */
+void DrawFrequencyBarValue(void);
+
+/**
+ * @brief Draw the spectrum grid (lines at the level and frequency ticks) if
+ *        ED.spectrumGrid is on
+ */
+void DrawSpectrumGrid(void);
+
+/**
+ * @brief Draw the next chunk of the spectrum trace (and, at the end of a sweep, publish
+ *        it and add a waterfall line)
+ */
+void ShowSpectrum(void);
+
+/**
+ * @brief Frequency at the center, lower and upper edges of the spectrum display
+ * @note Follow the transmit spectrum's center and zoom while ShowingTransmitSpectrum()
+ */
+int64_t GetCenterFreq_Hz(void);
+int64_t GetLowerFreq_Hz(void);
+int64_t GetUpperFreq_Hz(void);
+
+/**
+ * @brief Spectrum pixel column (0 to SPECTRUM_RES) of a frequency on the display
+ */
+int16_t FreqToBin(int64_t freq_Hz);
 
 /**
  * @brief Draw startup splash screen with logo and version

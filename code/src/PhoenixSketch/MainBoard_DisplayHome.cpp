@@ -52,9 +52,6 @@ void UpdateSetting(uint16_t charWidth, uint16_t charHeight, uint16_t xoffset,
                    char *labelText, uint8_t NLabelChars,
                    char *valueText, uint8_t NValueChars,
                    uint16_t yoffset, bool redrawFunction, bool redrawValue);
-int64_t GetCenterFreq_Hz();
-int64_t GetLowerFreq_Hz();
-int64_t GetUpperFreq_Hz();
 
 ///////////////////////////////////////////////////////////////////////////////
 // PANE DEFINITIONS (HOME SCREEN SPECIFIC)
@@ -86,7 +83,9 @@ static Pane PaneTime =        {270,445,260,30,DrawTimePane,1};
 static Pane PaneSWR =         {535,15,170,40,DrawSWRPane,1}; // ends at 705, before TX/RX
 static Pane PaneTXRXStatus =  {710,20,60,30,DrawTXRXStatusPane,1};
 static Pane PaneSMeter =      {515,60,260,50,DrawSMeterPane,1};
-static Pane PaneAudioSpectrum={535,115,260,150,DrawAudioSpectrumPane,1};
+// 5 px right of the other right-hand panes (ends at 799, the screen edge) to leave room
+// for the spectrum's level scale labels between the two
+static Pane PaneAudioSpectrum={540,115,260,150,DrawAudioSpectrumPane,1};
 static Pane PaneSettings =    {535,270,260,170,DrawSettingsPane,1};
 static Pane PaneNameBadge =   {535,445,260,30,DrawNameBadgePane,1};
 static Pane PaneSAMOffset =   {320,60,180,30,DrawSAMOffsetPane,1};
@@ -110,6 +109,13 @@ struct dispSc displayScale[] = {
     { "1 dB/", 200.0, 40}
 };
 
+// The transmit spectrum's vertical scale: 15 dB/div (one division is 20 px, so 20*10/15
+// pixels per 10 dB). Fixed, and independent of the receive setting (ED.spectrumScale),
+// so the transmitted signal's peaks and its opposite sideband / splatter fit on screen
+// together. Kept out of displayScale[]: the receive menu steps through that table and
+// the saved setting is an index into it.
+const struct dispSc txDisplayScale = { "15 dB/", 20.0f*10.0f/15.0f, 1 };
+
 const uint16_t gradient[] = {
   0x0, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7, 0x8, 0x9,
   0x10, 0x1F, 0x11F, 0x19F, 0x23F, 0x2BF, 0x33F, 0x3BF, 0x43F, 0x4BF,
@@ -131,9 +137,35 @@ const uint16_t gradient[] = {
 ///////////////////////////////////////////////////////////////////////////////
 
 /**
+ * True while the spectrum pane shows the transmit spectrum: a dual-VFO radio in SSB
+ * or DIGITAL transmit. TransmitReceiveProcessing() then computes the PSD centred on
+ * the transmit carrier at the fixed zoom RXTXZoom, not at ED.spectrum_zoom around the
+ * receive center, so the frequency scale has to follow it.
+ */
+bool ShowingTransmitSpectrum(void){
+    return IsSSBTransmit() && HasDualVFOs();
+}
+
+/**
+ * Get the zoom the spectrum currently on screen was computed at.
+ */
+uint32_t GetDisplayZoom(void){
+    return ShowingTransmitSpectrum() ? RXTXZoom : ED.spectrum_zoom;
+}
+
+/**
+ * Get the vertical scale (dB/div) the spectrum is currently drawn with.
+ */
+const struct dispSc *GetSpectrumScale(void){
+    return ShowingTransmitSpectrum() ? &txDisplayScale : &displayScale[ED.spectrumScale];
+}
+
+/**
  * Get the center frequency for the spectrum display.
  */
 int64_t GetCenterFreq_Hz(){
+    if (ShowingTransmitSpectrum())
+        return GetTXRXFreq(ED.activeVFO); // the transmit carrier sits at the center bin
     if (ED.spectrum_zoom == 0)
         return ED.centerFreq_Hz[ED.activeVFO];
     else
@@ -144,14 +176,14 @@ int64_t GetCenterFreq_Hz(){
  * Get the lower edge frequency of the spectrum display.
  */
 int64_t GetLowerFreq_Hz(){
-    return GetCenterFreq_Hz()-SR[SampleRate].rate/(2*(1<<ED.spectrum_zoom));
+    return GetCenterFreq_Hz()-SR[SampleRate].rate/(2*(1<<GetDisplayZoom()));
 }
 
 /**
  * Get the upper edge frequency of the spectrum display.
  */
 int64_t GetUpperFreq_Hz(){
-    return GetCenterFreq_Hz()+SR[SampleRate].rate/(2*(1<<ED.spectrum_zoom));
+    return GetCenterFreq_Hz()+SR[SampleRate].rate/(2*(1<<GetDisplayZoom()));
 }
 
 
@@ -206,7 +238,7 @@ void UpdateSetting(uint16_t charWidth, uint16_t charHeight, uint16_t xoffset,
  * Convert a frequency in Hz to spectrum bin number
  */
 FASTRUN int16_t FreqToBin(int64_t freq_Hz){
-    int16_t val = SPECTRUM_RES*((float32_t)(freq_Hz - GetLowerFreq_Hz()) / (float32_t)(SR[SampleRate].rate/(1<<ED.spectrum_zoom)));
+    int16_t val = SPECTRUM_RES*((float32_t)(freq_Hz - GetLowerFreq_Hz()) / (float32_t)(SR[SampleRate].rate/(1<<GetDisplayZoom())));
     if (val < 0) val = 0;
     if (val > SPECTRUM_RES) val = SPECTRUM_RES;
     return val;
@@ -433,6 +465,11 @@ uint16_t spectrum_x = 10;
 uint16_t FILTER_PARAMETERS_X = PaneSpectrum.x0 + PaneSpectrum.width / 3;
 uint16_t FILTER_PARAMETERS_Y = PaneSpectrum.y0+1;
 #define FILTER_WIN 0x10
+// Spectrum grid: a dim grey. The display runs at 8 bits per pixel (RGB332); this maps
+// to (2,2,1) of (7,7,3) whether the 565 value is rounded or truncated down to it.
+#define SPECTRUM_GRID_COLOR 0x4A4A
+// Room for the frequency ticks: about 8 divisions, at most 13 ticks across the span
+#define MAX_FREQUENCY_TICKS 16
 
 // Spectrum data buffers
 uint16_t pixelold[MAX_WATERFALL_WIDTH];
@@ -483,7 +520,7 @@ static void EffectivePassbandEdges_Hz(int32_t *low_Hz, int32_t *high_Hz){
  * Does not clear or switch layers - the caller owns the surface.
  */
 FASTRUN void StampTuningBar(void){
-    float32_t pixel_per_khz = ((1 << ED.spectrum_zoom) * SPECTRUM_RES * 1000.0 / SR[SampleRate].rate);
+    float32_t pixel_per_khz = ((1 << GetDisplayZoom()) * SPECTRUM_RES * 1000.0 / SR[SampleRate].rate);
     int16_t vline = SPECTRUM_LEFT_X + FreqToBin(GetTXRXFreq(ED.activeVFO));
 
     int32_t low_Hz, high_Hz;
@@ -503,6 +540,7 @@ FASTRUN void DrawBandWidthIndicatorBar(void){
     tft.fillRect(0, SPECTRUM_TOP_Y + 20, MAX_WATERFALL_WIDTH+PaneSpectrum.x0, SPECTRUM_HEIGHT - 20, RA8875_BLACK);
     tft.writeTo(L2);
     StampTuningBar();
+    DrawSpectrumGrid(); // over the bar, under the trace drawn after it
 }
 
 /**
@@ -526,7 +564,7 @@ void ShowBandwidth() {
 
     tft.setCursor(PaneSpectrum.x0+5, FILTER_PARAMETERS_Y);
     tft.fillRect(PaneSpectrum.x0+5,FILTER_PARAMETERS_Y,8*tft.getFontWidth(),tft.getFontHeight(),RA8875_BLACK);
-    tft.print(displayScale[ED.spectrumScale].dbText);
+    tft.print(GetSpectrumScale()->dbText);
 
     sprintf(buff,"%2.1fkHz",(float32_t)(bands[ED.currentBand[ED.activeVFO]].FLoCut_Hz / 1000.0f));
     tft.setCursor(FILTER_PARAMETERS_X, FILTER_PARAMETERS_Y);
@@ -539,6 +577,37 @@ void ShowBandwidth() {
     tft.fillRect(FILTER_PARAMETERS_X+80,FILTER_PARAMETERS_Y,8*tft.getFontWidth(),tft.getFontHeight(),RA8875_BLACK);
     tft.print(buff);
 
+}
+
+/**
+ * Frequencies of the spectrum's frequency-scale ticks, in kHz: multiples of a "nice"
+ * step (1/2/5 x 10^n kHz) giving roughly 8 divisions, from the lower edge of the
+ * display to the upper edge. Shared by the frequency labels and the grid so the
+ * grid lines sit on the ticks.
+ *
+ * @param f_kHz Receives up to maxTicks tick frequencies
+ * @param maxTicks Size of f_kHz
+ * @param step_kHz If not NULL, receives the step between ticks
+ * @return Number of ticks written to f_kHz
+ */
+uint8_t GetFrequencyTicks(double *f_kHz, uint8_t maxTicks, double *step_kHz){
+    int64_t lower_Hz = GetLowerFreq_Hz();
+    int64_t upper_Hz = GetUpperFreq_Hz();
+    double span_kHz = (double)(upper_Hz - lower_Hz) / 1000.0;
+
+    // Choose a "nice" label step (1/2/5 x 10^n kHz) giving roughly 8 divisions.
+    double raw = span_kHz / 8.0;
+    double mag = pow(10.0, floor(log10(raw)));
+    double norm = raw / mag;
+    double step = (norm < 1.5 ? 1.0 : (norm < 3.0 ? 2.0 : (norm < 7.0 ? 5.0 : 10.0))) * mag;
+    if (step_kHz != NULL) *step_kHz = step;
+
+    // First tick at or above the lower edge, snapped to the step.
+    double first_kHz = ceil((double)lower_Hz / 1000.0 / step) * step;
+    uint8_t n = 0;
+    for (double f = first_kHz; f * 1000.0 <= (double)upper_Hz && n < maxTicks; f += step)
+        f_kHz[n++] = f;
+    return n;
 }
 
 /**
@@ -561,22 +630,14 @@ void DrawFrequencyBarValue(void) {
     // mapping the spectrum trace uses - so ticks stay aligned with the trace at any
     // sample rate. (The previous version used a hand-tuned fixed pixel table and a
     // non-round label step, which drifted at sample rates other than 192 ksps.)
-    int64_t lower_Hz = GetLowerFreq_Hz();
-    int64_t upper_Hz = GetUpperFreq_Hz();
     int64_t center_Hz = GetCenterFreq_Hz();
-    double span_kHz = (double)(upper_Hz - lower_Hz) / 1000.0;
-
-    // Choose a "nice" label step (1/2/5 x 10^n kHz) giving roughly 8 divisions.
-    double raw = span_kHz / 8.0;
-    double mag = pow(10.0, floor(log10(raw)));
-    double norm = raw / mag;
-    double step_kHz = (norm < 1.5 ? 1.0 : (norm < 3.0 ? 2.0 : (norm < 7.0 ? 5.0 : 10.0))) * mag;
+    double ticks_kHz[MAX_FREQUENCY_TICKS];
+    double step_kHz;
+    uint8_t nticks = GetFrequencyTicks(ticks_kHz, MAX_FREQUENCY_TICKS, &step_kHz);
 
     int charW = tft.getFontWidth();
-    // First labelled frequency at or above the lower edge, snapped to the step.
-    double first_kHz = ceil((double)lower_Hz / 1000.0 / step_kHz) * step_kHz;
-
-    for (double f_kHz = first_kHz; f_kHz * 1000.0 <= (double)upper_Hz; f_kHz += step_kHz) {
+    for (uint8_t i = 0; i < nticks; i++) {
+        double f_kHz = ticks_kHz[i];
         int64_t f_Hz = (int64_t)llround(f_kHz * 1000.0);
         int16_t px = SPECTRUM_LEFT_X + FreqToBin(f_Hz);
 
@@ -597,6 +658,103 @@ void DrawFrequencyBarValue(void) {
         tft.print(txt);
     }
     tft.setTextColor(RA8875_WHITE);
+}
+
+// Vertical (level) scale on the right of the spectrum. One division is 20 px at every
+// dB/div setting (dispSc.dBScale is pixels per 10 dB), and 0 is the bottom of the trace.
+#define SPECTRUM_DIVISION_PX 20
+#define SPECTRUM_LEVEL_ZERO_Y (SPECTRUM_TOP_Y + SPECTRUM_HEIGHT) // the trace's bottom row
+#define LEVEL_TICK_LEN 3
+
+/**
+ * dB per division of the spectrum currently on screen (receive setting, or the fixed
+ * transmit scale while transmitting).
+ */
+float32_t GetSpectrumDBPerDivision(void){
+    return 10.0f * SPECTRUM_DIVISION_PX / GetSpectrumScale()->dBScale;
+}
+
+/**
+ * Number of level ticks that fit in the trace area: one at the bottom (0 dB) and
+ * one every division above it, up to the top of the trace area.
+ */
+uint8_t GetSpectrumLevelTickCount(void){
+    return (SPECTRUM_LEVEL_ZERO_Y - (SPECTRUM_TOP_Y + 20)) / SPECTRUM_DIVISION_PX + 1;
+}
+
+/**
+ * Draw the level scale on the right of the spectrum: a yellow tick out from the
+ * frame at every division, labelled with its height in dB above the bottom of the
+ * trace, label to the right of the tick. The bottom tick (0 dB) is left unlabelled. Follows the current
+ * dB/div, so it is redrawn with the rest of the static overlay on a scale change
+ * and on entering/leaving transmit. Draws on the currently selected layer.
+ *
+ * The labels fit in the strip between the spectrum frame and the audio spectrum
+ * pane (two characters); a label too wide for it (100 and up, at 20 dB/div) is
+ * left off and only its tick drawn.
+ */
+void DrawSpectrumLevelAxis(void){
+    const int16_t axisX = PaneSpectrum.x0 - 2 + MAX_WATERFALL_WIDTH + 5; // first column right of the frame
+    const int16_t lastX = PaneAudioSpectrum.x0 - 1;                     // last column before the audio pane
+    const int16_t labelX = axisX + LEVEL_TICK_LEN + 1;
+
+    tft.setFontDefault();
+    tft.setFontScale((enum RA8875tsize)0);
+    int16_t charW = tft.getFontWidth();
+    int16_t charH = tft.getFontHeight();
+
+    // Clear the old scale, over the height of the trace area. Above it is the S-meter
+    // pane; below it the frequency label strip, which DrawFrequencyBarValue() owns.
+    // The top label (tick 10 px below the top of the trace area) sits inside it.
+    tft.fillRect(axisX, SPECTRUM_TOP_Y + 20, lastX - axisX + 1,
+                 SPECTRUM_LEVEL_ZERO_Y - (SPECTRUM_TOP_Y + 20) + 1, RA8875_BLACK);
+
+    float32_t dBPerDiv = GetSpectrumDBPerDivision();
+    uint8_t nticks = GetSpectrumLevelTickCount();
+    char txt[8];
+    tft.setTextColor(RA8875_WHITE);
+    for (uint8_t k = 0; k < nticks; k++){
+        int16_t y = SPECTRUM_LEVEL_ZERO_Y - k*SPECTRUM_DIVISION_PX;
+        tft.drawFastHLine(axisX, y, LEVEL_TICK_LEN, RA8875_YELLOW);
+        if (k == 0)
+            continue; // the bottom tick is 0 dB; it needs no label
+        snprintf(txt, sizeof(txt), "%ld", (long)lroundf(k * dBPerDiv));
+        if (labelX + (int16_t)strlen(txt)*charW - 1 > lastX)
+            continue; // no room for this label
+        // Centre the label on its tick, inside the trace area
+        int16_t ty = y - charH/2;
+        if (ty + charH > SPECTRUM_LEVEL_ZERO_Y) ty = SPECTRUM_LEVEL_ZERO_Y - charH;
+        if (ty < SPECTRUM_TOP_Y + 20) ty = SPECTRUM_TOP_Y + 20;
+        tft.setCursor(labelX, ty);
+        tft.print(txt);
+    }
+}
+
+/**
+ * Draw the spectrum grid, if it is turned on (ED.spectrumGrid, Display menu): a dim
+ * horizontal line across the trace area at each level tick above the bottom, and a
+ * vertical line at each frequency tick. Draws on the currently selected layer.
+ *
+ * Called after the filter bar is stamped and before the trace is drawn, every sweep
+ * (the sweep-start clear erases it), so the grid shows through the bar and the trace
+ * draws over it.
+ */
+FASTRUN void DrawSpectrumGrid(void){
+    if (!ED.spectrumGrid) return;
+    const int16_t top = SPECTRUM_TOP_Y + 20; // top of the trace area
+
+    uint8_t nlevels = GetSpectrumLevelTickCount();
+    for (uint8_t k = 1; k < nlevels; k++) // k = 0 is the frame's bottom edge
+        tft.drawFastHLine(SPECTRUM_LEFT_X, SPECTRUM_LEVEL_ZERO_Y - k*SPECTRUM_DIVISION_PX,
+                          MAX_WATERFALL_WIDTH, SPECTRUM_GRID_COLOR);
+
+    double ticks_kHz[MAX_FREQUENCY_TICKS];
+    uint8_t nfreq = GetFrequencyTicks(ticks_kHz, MAX_FREQUENCY_TICKS, NULL);
+    for (uint8_t i = 0; i < nfreq; i++){
+        int16_t px = FreqToBin((int64_t)llround(ticks_kHz[i] * 1000.0));
+        if (px <= 0 || px >= MAX_WATERFALL_WIDTH) continue; // on the frame
+        tft.drawFastVLine(SPECTRUM_LEFT_X + px, top, SPECTRUM_LEVEL_ZERO_Y - top, SPECTRUM_GRID_COLOR);
+    }
 }
 
 // State tracking for S-meter display
@@ -662,8 +820,9 @@ static int16_t pixelmax = 0; // used by ED.spectrumFloorAuto
  *  (-124+RECEIVE_POWER_OFFSET)/10 = -3.087
  */
 FASTRUN int16_t pixelnew(uint32_t i){
-    int16_t zeroPoint = -1*(int16_t)((-124.0 - RECEIVE_POWER_OFFSET)/10.0*displayScale[ED.spectrumScale].dBScale);
-    int16_t result = zeroPoint+(int16_t)(displayScale[ED.spectrumScale].dBScale*psdnew[i]);
+    float32_t dBScale = GetSpectrumScale()->dBScale;
+    int16_t zeroPoint = -1*(int16_t)((-124.0 - RECEIVE_POWER_OFFSET)/10.0*dBScale);
+    int16_t result = zeroPoint+(int16_t)(dBScale*psdnew[i]);
     return result;
 }
 
@@ -680,7 +839,9 @@ FASTRUN int16_t pixelnew(uint32_t i){
 FASTRUN void ShowSpectrum(void){
     // Sweep-start: prime L2 with a fresh spectrum surface + current filter bar.
     if (x1 == 0) { spectrumChunkIdx = 0; spectrumFrameCtr++; } // new sweep: reset chunk idx, advance frame counter
-    if (x1 == 0 && !IsSSBTransmit()) {
+    // This runs in transmit too: a dual-VFO radio draws the spectrum while transmitting,
+    // and without this clear each sweep's trace would pile up on top of the last.
+    if (x1 == 0) {
         tft.writeTo(L2);
         DrawBandWidthIndicatorBar();   // its opening fillRect clears the spectrum body (y >= top+20)
         // Restamp the yellow frame: DrawBandWidthIndicatorBar's clear overlaps
@@ -718,9 +879,12 @@ FASTRUN void ShowSpectrum(void){
     // The small audio-spectrum + S-meter redraw is a separate, low-priority display element costing
     // ~13 ms/frame, so it is throttled to every AUDIO_SPECTRUM_DECIMATE-th frame to free real-time
     // budget for the main spectrum/waterfall. The waterfall colour computation is NOT throttled.
+    // In transmit the audio spectrum and S-meter are not drawn, but a dual-VFO radio, which
+    // has a transmit spectrum to show, keeps drawing the waterfall from it.
     tft.writeTo(L1);
-    if (!IsSSBTransmit()){
-        bool drawAudioSpectrum = (spectrumFrameCtr % AUDIO_SPECTRUM_DECIMATE) == 0;
+    bool transmitting = IsSSBTransmit();
+    if (!transmitting || ShowingTransmitSpectrum()){
+        bool drawAudioSpectrum = !transmitting && (spectrumFrameCtr % AUDIO_SPECTRUM_DECIMATE) == 0;
         for (int16_t xb = x1_start + 1; xb <= x1; xb++){
             if (drawAudioSpectrum && xb < 128) {
                 tft.drawFastVLine(PaneAudioSpectrum.x0 + 2 + 2*xb, PaneAudioSpectrum.y0+2,
@@ -755,26 +919,35 @@ FASTRUN void ShowSpectrum(void){
         psdupdated = false;
         redrawSpectrum = false;
 
-        if (IsSSBTransmit())
-            return; // don't do the rest of these steps in transmit mode
-
-        // if we're shifting the spectrum automatically, update the adjustment
-        if (ED.spectrumFloorAuto){
-            // our adjustment puts pixelmax (which is minimum power) at the bottom
-            newadjust = float32_t(SPECTRUM_TOP_Y + SPECTRUM_HEIGHT - pixelmax);
-            adjustment = 0.8*adjustment + 0.2*newadjust;
-            pixelmax = 0;
-        } else {
-            adjustment = 0.0;
-        }
-        // In case spectrumNoiseFloor was changed
-        offset = (SPECTRUM_TOP_Y+SPECTRUM_HEIGHT-ED.spectrumNoiseFloor[ED.currentBand[ED.activeVFO]]);
-
         // Publish back-buffered spectrum (L2 -> L1) in one hardware BTE blit.
+        // Done in transmit too, so L1 does not keep showing the last receive
+        // trace underneath the live transmit trace.
         tft.BTE_move(SPECTRUM_LEFT_X, SPECTRUM_TOP_Y + 20,
                      MAX_WATERFALL_WIDTH, SPECTRUM_HEIGHT - 20,
                      SPECTRUM_LEFT_X, SPECTRUM_TOP_Y + 20, 2, 1);
         while (tft.readStatus()) ;
+
+        if (transmitting){
+            // Keep the receive floor settings out of transmit: no auto floor update, and
+            // drop the transmit sweep's minimum so it does not steer the next receive one
+            pixelmax = 0;
+            if (!ShowingTransmitSpectrum()){
+                tft.writeTo(L1);
+                return; // no transmit spectrum, so no waterfall line to add
+            }
+        } else {
+            // if we're shifting the spectrum automatically, update the adjustment
+            if (ED.spectrumFloorAuto){
+                // our adjustment puts pixelmax (which is minimum power) at the bottom
+                newadjust = float32_t(SPECTRUM_TOP_Y + SPECTRUM_HEIGHT - pixelmax);
+                adjustment = 0.8*adjustment + 0.2*newadjust;
+                pixelmax = 0;
+            } else {
+                adjustment = 0.0;
+            }
+            // In case spectrumNoiseFloor was changed
+            offset = (SPECTRUM_TOP_Y+SPECTRUM_HEIGHT-ED.spectrumNoiseFloor[ED.currentBand[ED.activeVFO]]);
+        }
 
         // EXPERIMENT: scroll the waterfall only every WATERFALL_DECIMATE-th frame (phase-offset
         // from the audio-spectrum throttle so the two heavy ops fall on alternate frames). The
@@ -846,6 +1019,7 @@ FASTRUN void RedrawFrozenSpectrumWithBar(void){
     // Stamp the bar at the new tuned frequency directly on the visible layer.
     tft.writeTo(L1);
     StampTuningBar();
+    DrawSpectrumGrid();
 }
 #endif
 
@@ -854,6 +1028,7 @@ static uint32_t oz = 8;
 static int64_t ocf = 0;
 static int64_t oft = 0;
 static ModulationType omd = IQ;
+static bool otxs = false; // whether the frequency scale was last drawn for the transmit spectrum
 
 /**
  * Render the RF spectrum display pane with waterfall.
@@ -890,7 +1065,8 @@ void DrawSpectrumPane(void) {
     if ((oz != ED.spectrum_zoom) ||
         (ocf != ED.centerFreq_Hz[ED.activeVFO]) ||
         (oft != ED.fineTuneFreq_Hz[ED.activeVFO]) ||
-        (omd != ED.modulation[ED.activeVFO])){
+        (omd != ED.modulation[ED.activeVFO]) ||
+        (otxs != ShowingTransmitSpectrum())){ // the scale changes on entering/leaving transmit
         PaneSpectrum.stale = true;
     }
 
@@ -919,8 +1095,10 @@ void DrawSpectrumPane(void) {
     ocf = ED.centerFreq_Hz[ED.activeVFO];
     oft = ED.fineTuneFreq_Hz[ED.activeVFO];
     omd = ED.modulation[ED.activeVFO];
+    otxs = ShowingTransmitSpectrum();
     tft.writeTo(L2);
     DrawFrequencyBarValue();
+    DrawSpectrumLevelAxis();
     DrawBandWidthIndicatorBar();
     ShowBandwidth();
     tft.drawRect(PaneSpectrum.x0-2,PaneSpectrum.y0,MAX_WATERFALL_WIDTH+5,SPECTRUM_HEIGHT,RA8875_YELLOW);
@@ -1405,7 +1583,12 @@ void DrawAudioSpectContainer() {
     float pxPerKHz = 256.0f * 1000.0f / (float)audioSpan_Hz;
     for (int k = 0; k * 1000 <= audioSpan_Hz; k++) {
         tft.drawFastVLine(PaneAudioSpectrum.x0 + (int)(k * pxPerKHz), AUDIO_SPECTRUM_BOTTOM, 15, RA8875_GREEN);
-        tft.setCursor(PaneAudioSpectrum.x0 - 4 + (int)(k * pxPerKHz), AUDIO_SPECTRUM_BOTTOM + 16);
+        // Keep the label on screen: the pane ends at the screen edge, so the last one
+        // ("6k" at 192 ksps) would otherwise run off it
+        int16_t labelX = PaneAudioSpectrum.x0 - 4 + (int)(k * pxPerKHz);
+        int16_t labelW = (k >= 10 ? 3 : 2) * tft.getFontWidth();
+        if (labelX + labelW > WINDOW_WIDTH) labelX = WINDOW_WIDTH - labelW;
+        tft.setCursor(labelX, AUDIO_SPECTRUM_BOTTOM + 16);
         tft.print(k);
         tft.print("k");
     }

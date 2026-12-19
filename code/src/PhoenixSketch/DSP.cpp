@@ -32,7 +32,6 @@ static char *filename = nullptr;
 void SaveData(DataBlock *data, uint32_t suffix); // used by the unit tests
 static uint32_t swrTimer_ms = 0;
 
-#define RXTXZoom 3
 #define TXIQZOOM 3
 
 /**
@@ -807,19 +806,29 @@ void TransmitReceiveProcessing(void){
         // There is no data available, skip the rest
         return;
     }
-    // Swap I and Q to get sidebands correct
+    // Scale data channels by the overall system RF gain and the band-specified gain adjustment,
+    // less the fixed transmit spectrum attenuation (folded into the same multiply)
+    ApplyRFGain(&data, ED.rfGainAllBands_dB - TX_SPECTRUM_ATTENUATION_DB,
+                bands[ED.currentBand[ED.activeVFO]].RFgain_dB);
+
+    // Perform IQ correction. Before the I/Q swap: the correction factors are defined
+    // for the physical I and Q channels (ApplyIQCorrection scales I).
+    ApplyIQCorrection(&data,
+        ED.IQAmpCorrectionFactor[ED.currentBand[ED.activeVFO]],
+        ED.IQPhaseCorrectionFactor[ED.currentBand[ED.activeVFO]]);
+
+    // Swap I and Q to get sidebands correct: the receiver works on the third harmonic
+    // of its VFO, which inverts the spectrum
     float32_t *tmp;
     tmp = data.I;
     data.I = data.Q;
     data.Q = tmp;
 
-    // Scale data channels by the overall system RF gain and the band-specified gain adjustment
-    ApplyRFGain(&data, ED.rfGainAllBands_dB, bands[ED.currentBand[ED.activeVFO]].RFgain_dB);
-
-    // Perform IQ correction
-    ApplyIQCorrection(&data,
-        ED.IQAmpCorrectionFactor[ED.currentBand[ED.activeVFO]],
-        ED.IQPhaseCorrectionFactor[ED.currentBand[ED.activeVFO]]);
+    // The receiver is tuned Fs/4 above the carrier (see TuneSSBTX in HardwareSm.cpp), so
+    // the carrier is at -Fs/4. Shift it to the center, as receive does. The receiver's own
+    // I/Q image of the transmitted signal is then at +Fs/2, far outside the zoomed span,
+    // so the display shows the transmitter's opposite sideband rather than the receiver's.
+    FreqShiftFs4(&data);
 
     // Perform FFT for spectral display
     ZoomFFTExe(&data, RXTXZoom, &RXTXfilters);

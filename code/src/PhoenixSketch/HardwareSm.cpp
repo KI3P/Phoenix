@@ -722,7 +722,12 @@ void HandleTuneState(TuneState tuneState){
             if (HasDualVFOs()){
                 // The signal power at the fundamental is too strong. Tune the receive VFO so we're
                 // sensitive to the third harmonic when displaying the transmit spectrum.
-                SetRXVFOFrequency( newFreq/3 );
+                // The receiver is tuned Fs/4 above the carrier (third harmonic at
+                // newFreq + Fs/4), as in receive, and TransmitReceiveProcessing() shifts
+                // the carrier back to the center. Tuned to the carrier itself, the
+                // receiver's own I/Q image of the transmitted signal would land exactly
+                // on the transmitter's image and swamp it on the display.
+                SetRXVFOFrequency( (newFreq + 100*(int64_t)(SR[SampleRate].rate/4))/3 );
             }
             break;
         }

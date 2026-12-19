@@ -822,87 +822,100 @@ TEST(TransmitChain, TransmitReceiveProcessingCalculatesPSD){
  * Test that TransmitReceiveProcessing produces a PSD with a peak at the expected
  * frequency bin when given a known tone input.
  */
-TEST(TransmitChain, TransmitReceiveProcessingPSDContainsCorrectTone){
-    // Initialize the signal processing filters
-    // TransmitReceiveProcessing uses RXTXfilters with spectrum_zoom = 3 (RXTXZoom is defined as 3 in DSP.cpp)
-    InitializeFilters(3, &RXTXfilters);
-    ZoomFFTPrep(3, &RXTXfilters);
-
-    // Create IQ test data with a known tone at 6 kHz
-    // With zoom=3, the FFT covers 24 kHz (decimated by 8), so we need a tone below Nyquist (12 kHz)
-    uint32_t Nsamples = 2048 * 4; // Need enough samples to fill the mock buffer
-    uint32_t sampleRate_Hz = 192000;
-    float32_t tone_Hz = 6000.0; // Within the zoomed spectrum range
-    static int16_t testI[2048*4];
-    static int16_t testQ[2048*4];
-
-    // Generate IQ tone and convert to int16 format for the mock queue
-    float oneoverfs = 1.0f / (float)sampleRate_Hz;
-    for (uint32_t i = 0; i < Nsamples; i++){
-        float I = 0.5f * cos(TWO_PI * tone_Hz * (float)i * oneoverfs);
-        float Q = 0.5f * sin(TWO_PI * tone_Hz * (float)i * oneoverfs);
-        // Convert from float (-1 to +1) to int16
-        testI[i] = (int16_t)(I * 32767.0f);
-        testQ[i] = (int16_t)(Q * 32767.0f);
+// Feed the transmit-spectrum chain what the receiver produces for a transmitted tone
+// at (carrier + offset_Hz). The receiver's third harmonic is Fs/4 above the carrier, so
+// after TransmitReceiveProcessing's I/Q swap the tone is the complex exponential at
+// (offset_Hz - Fs/4). ReadIQInputBuffer maps I<-L and Q<-R, and the swap exchanges
+// them, so L carries the sine and R the cosine.
+static void MakeTransmitSpectrumInput(int16_t *L, int16_t *R, uint32_t N, float32_t offset_Hz,
+                                      float32_t sampleRate_Hz, float32_t amplitude = 0.5f){
+    float32_t f = offset_Hz - sampleRate_Hz/4;
+    for (uint32_t i = 0; i < N; i++){
+        L[i] = (int16_t)(amplitude * sin(TWO_PI * f * (float)i / sampleRate_Hz) * 32767.0f);
+        R[i] = (int16_t)(amplitude * cos(TWO_PI * f * (float)i / sampleRate_Hz) * 32767.0f);
     }
+}
 
-    // Set up the mock audio input queues with our test data
-    Q_in_L.setChannel(0, testI);
-    Q_in_R.setChannel(1, testQ);
+static float32_t PeakPSD(int32_t *bin = nullptr){
+    float32_t m = -1e10;
+    for (int i = 0; i < SPECTRUM_RES; i++)
+        if (psdnew[i] > m){ m = psdnew[i]; if (bin) *bin = i; }
+    return m;
+}
+
+/**
+ * A transmitted tone above the carrier appears above the center bin of the transmit
+ * PSD, at the x8 zoom scale (Fs/8 across 512 bins), with the carrier at the center.
+ */
+TEST(TransmitChain, TransmitReceiveProcessingPSDContainsCorrectTone){
+    InitializeFilters(RXTXZoom, &RXTXfilters);
+    const uint32_t Nsamples = 2048 * 4;
+    const float32_t sampleRate_Hz = 192000;
+    const float32_t offset_Hz = 3000.0; // e.g. a 3 kHz whistle on USB
+    static int16_t L[2048*4], R[2048*4];
+    MakeTransmitSpectrumInput(L, R, Nsamples, offset_Hz, sampleRate_Hz);
+
+    Q_in_L.setChannel(0, L);
+    Q_in_R.setChannel(1, R);
     Q_in_L.clear();
     Q_in_R.clear();
-
-    // Reset the PSD array
     ResetPSD();
     psdupdated = false;
-
-    // Set the state machine to SSB_TRANSMIT state
     modeSM.state_id = ModeSm_StateId_SSB_TRANSMIT;
-
-    // Call TransmitReceiveProcessing multiple times to fill the zoom FFT ring buffer
-    // With zoom=3, we need multiple calls to accumulate enough samples
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 3; i++)
         TransmitReceiveProcessing();
-    }
+    ASSERT_TRUE(psdupdated);
 
-    // Verify that psdupdated flag is set
-    EXPECT_TRUE(psdupdated);
-
-    // Calculate the expected bin for our tone
-    // For spectrum_zoom = 3, decimation by 8 gives effective sample rate of 24 kHz
-    // The FFT is 512 points covering 24 kHz
-    // Bin width = 24000 / 512 = 46.875 Hz
-    // ReadIQInputBuffer maps I<-L and Q<-R (image-formation fix, commit 04b277a),
-    // which places this tone in the lower sideband, so the peak is mirrored about
-    // the center bin: bin = 512/2 - 512*6000/24000 = 256 - 128 = 128
-    int32_t expectedBin = 512 - frequency_to_bin(tone_Hz, 512, sampleRate_Hz / 8);
-
-    // Find the peak in the PSD
-    float32_t maxPsd = -1e10;
     int32_t maxBin = 0;
-    for (int i = 0; i < SPECTRUM_RES; i++){
-        if (psdnew[i] > maxPsd){
-            maxPsd = psdnew[i];
-            maxBin = i;
-        }
-    }
-
-    // The peak should be at or very near the expected bin
-    EXPECT_NEAR(maxBin, expectedBin, 2); // Allow 2 bins of tolerance
-
-    // The peak should be significantly above the noise floor
-    // Check that the peak is at least 10 dB above a nearby noise bin
-    float32_t noiseLevel = psdnew[(expectedBin + 50) % SPECTRUM_RES];
-    EXPECT_GT(maxPsd - noiseLevel, 1.0); // At least 10 dB difference (in log10 units, 1.0 = 10 dB)
-
-    // Write the PSD to a file for analysis
+    float32_t maxPsd = PeakPSD(&maxBin);
+    int32_t expectedBin = SPECTRUM_RES/2 + (int32_t)(SPECTRUM_RES * offset_Hz / (sampleRate_Hz/8));
+    EXPECT_NEAR(maxBin, expectedBin, 2);
+    // Well above the opposite-sideband bin
+    EXPECT_GT(maxPsd - psdnew[SPECTRUM_RES - expectedBin], 3.0); // > 30 dB
     WriteFile(psdnew, "TransmitReceiveProcessing_tone_psd.txt", SPECTRUM_RES);
 }
 
 /**
- * Test that TransmitReceiveProcessing properly applies RF gain and IQ correction
- * before calculating the PSD.
+ * The receiver's own I/Q image of a transmitted tone mirrors it about the receiver's
+ * tuning, Fs/4 above the carrier: (offset_Hz - Fs/4) -> (Fs/4 - offset_Hz). With the
+ * receiver tuned to the carrier it would land on the transmitter's opposite-sideband
+ * bin and swamp it; tuned Fs/4 away it must be kept out of the displayed span.
  */
+TEST(TransmitChain, TransmitReceiveProcessingKeepsTheReceiverImageOutOfTheSpectrum){
+    const uint32_t Nsamples = 2048 * 4;
+    const float32_t sampleRate_Hz = 192000;
+    const float32_t offset_Hz = 3000.0;
+    static int16_t L[2048*4], R[2048*4];
+    modeSM.state_id = ModeSm_StateId_SSB_TRANSMIT;
+
+    auto run = [&](float32_t toneAt_Hz){
+        MakeTransmitSpectrumInput(L, R, Nsamples, toneAt_Hz, sampleRate_Hz);
+        Q_in_L.setChannel(0, L);
+        Q_in_R.setChannel(1, R);
+        Q_in_L.clear();
+        Q_in_R.clear();
+        ResetPSD();
+        psdupdated = false;
+        InitializeFilters(RXTXZoom, &RXTXfilters);
+        for (int i = 0; i < 6; i++)
+            TransmitReceiveProcessing();
+    };
+    // The wanted tone
+    run(offset_Hz);
+    ASSERT_TRUE(psdupdated);
+    float32_t tonePeak = PeakPSD();
+    // A tone where the receiver's image of it would be: (Fs/4 - offset) after the swap,
+    // i.e. an "offset" of Fs/2 - offset_Hz relative to the carrier
+    run(sampleRate_Hz/2 - offset_Hz);
+    ASSERT_TRUE(psdupdated);
+    float32_t imagePeak = PeakPSD();
+    float32_t rejection_dB = 10.0f*(tonePeak - imagePeak);
+    printf("Receiver image rejected by the transmit spectrum chain: %.1f dB\n", rejection_dB);
+    // Even a poor receiver image (15 dB below the tone) must end up below a good
+    // transmitter's opposite sideband (43 dB): needs > 28 dB more; ask for 40.
+    EXPECT_GT(rejection_dB, 40.0f);
+}
+
 TEST(TransmitChain, TransmitReceiveProcessingAppliesGainAndCorrection){
     // Initialize the signal processing filters
     // TransmitReceiveProcessing uses RXTXfilters with spectrum_zoom = 3 (RXTXZoom is defined as 3 in DSP.cpp)
@@ -2119,4 +2132,65 @@ TEST_F(TXAudioSourceTest, MicrophoneMenuItemCyclesTheSourceAndItsLabel){
     ((void (*)(void))item.func)();
     EXPECT_EQ(GetTXAudioSource(), TX_SOURCE_MIC);
     EXPECT_STREQ(item.label, "TX src: Microphone");
+}
+
+/**
+ * TransmitReceiveProcessing applies TX_SPECTRUM_ATTENUATION_DB to the transmit
+ * spectrum. Run the same tone through it and through the same chain without the
+ * attenuation: the peak must sit exactly that much lower (psdnew is log10 of power,
+ * so 10 dB = 1.0).
+ */
+TEST(TransmitChain, TransmitReceiveProcessingAttenuatesTheSpectrum){
+    const uint32_t Nsamples = 2048 * 4;
+    const float32_t sampleRate_Hz = 192000;
+    const float32_t tone_Hz = 3000.0; // transmitted tone, above the carrier
+    static int16_t testI[2048*4];
+    static int16_t testQ[2048*4];
+    MakeTransmitSpectrumInput(testI, testQ, Nsamples, tone_Hz, sampleRate_Hz);
+    modeSM.state_id = ModeSm_StateId_SSB_TRANSMIT;
+    auto peak = [](){
+        float32_t m = -1e10;
+        for (int i = 0; i < SPECTRUM_RES; i++) if (psdnew[i] > m) m = psdnew[i];
+        return m;
+    };
+
+    // Reference: the transmit spectrum chain without the attenuation
+    Q_in_L.setChannel(0, testI);
+    Q_in_R.setChannel(1, testQ);
+    Q_in_L.clear();
+    Q_in_R.clear();
+    ResetPSD();
+    psdupdated = false;
+    static ReceiveFilterConfig ref;
+    InitializeFilters(RXTXZoom, &ref);
+    static float32_t bufI[READ_BUFFER_SIZE], bufQ[READ_BUFFER_SIZE];
+    for (int i = 0; i < 3; i++){
+        DataBlock d;
+        d.I = bufI;
+        d.Q = bufQ;
+        ASSERT_EQ(ReadIQInputBuffer(&d), 0);
+        ApplyRFGain(&d, ED.rfGainAllBands_dB, bands[ED.currentBand[ED.activeVFO]].RFgain_dB);
+        ApplyIQCorrection(&d, ED.IQAmpCorrectionFactor[ED.currentBand[ED.activeVFO]],
+                              ED.IQPhaseCorrectionFactor[ED.currentBand[ED.activeVFO]]);
+        float32_t *tmp = d.I; d.I = d.Q; d.Q = tmp; // same I/Q swap
+        FreqShiftFs4(&d);                           // same shift to the center
+        ZoomFFTExe(&d, RXTXZoom, &ref);
+    }
+    ASSERT_TRUE(psdupdated);
+    float32_t refPeak = peak();
+
+    // The same input through TransmitReceiveProcessing
+    Q_in_L.setChannel(0, testI);
+    Q_in_R.setChannel(1, testQ);
+    Q_in_L.clear();
+    Q_in_R.clear();
+    ResetPSD();
+    psdupdated = false;
+    InitializeFilters(RXTXZoom, &RXTXfilters);
+    for (int i = 0; i < 3; i++)
+        TransmitReceiveProcessing();
+    ASSERT_TRUE(psdupdated);
+    float32_t txPeak = peak();
+
+    EXPECT_NEAR(refPeak - txPeak, TX_SPECTRUM_ATTENUATION_DB / 10.0f, 0.02);
 }

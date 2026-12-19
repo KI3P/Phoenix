@@ -120,6 +120,9 @@ struct RA8875PrintRecord {
 void RA8875ClearPrintLog();
 unsigned RA8875PrintLogSize();
 RA8875PrintRecord RA8875PrintLogEntry(unsigned index);
+// Number of writeRect() calls since the last clear (the waterfall writes one line per call)
+void RA8875ClearWriteRectCount();
+unsigned RA8875WriteRectCount();
 
 #ifdef USE_SDL_DISPLAY
 // Cleanup function for SDL resources - call at program exit

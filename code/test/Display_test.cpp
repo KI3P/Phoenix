@@ -3070,3 +3070,257 @@ TEST(SWRPanePower, FormatsOneDecimalBelowTenWatts){
     FormatPowerReading(buf, sizeof(buf), "AVG", -1.0f, false);
     EXPECT_STREQ(buf, "AVG 0.0W");
 }
+
+extern struct dispSc displayScale[];
+
+// ================== SPECTRUM FREQUENCY SCALE ==================
+// In SSB/DIGITAL transmit a dual-VFO radio computes the spectrum centred on the
+// transmit carrier at the fixed zoom RXTXZoom (TransmitReceiveProcessing()), not at
+// ED.spectrum_zoom around the receive center. The frequency labels and the receive
+// filter bar are placed with GetCenterFreq_Hz()/FreqToBin(), so these must follow it.
+class SpectrumScaleTest : public ::testing::Test {
+protected:
+    ModeSm_StateId savedState;
+    bool savedDual;
+    uint32_t savedZoom;
+    int32_t savedScale;
+    int64_t savedCenter, savedFine;
+    const int64_t C = 14250000;  // center (receive LO) frequency
+    const int64_t FT = 3000;     // fine tune offset
+
+    void SetUp() override {
+        savedState = modeSM.state_id;
+        savedDual = HasDualVFOs();
+        savedZoom = ED.spectrum_zoom;
+        savedScale = ED.spectrumScale;
+        savedCenter = ED.centerFreq_Hz[ED.activeVFO];
+        savedFine = ED.fineTuneFreq_Hz[ED.activeVFO];
+        ED.centerFreq_Hz[ED.activeVFO] = C;
+        ED.fineTuneFreq_Hz[ED.activeVFO] = FT;
+        ED.spectrum_zoom = SPECTRUM_ZOOM_2;
+    }
+    void TearDown() override {
+        modeSM.state_id = savedState;
+        SetDualVFOs(savedDual);
+        ED.spectrum_zoom = savedZoom;
+        ED.spectrumScale = savedScale;
+        ED.centerFreq_Hz[ED.activeVFO] = savedCenter;
+        ED.fineTuneFreq_Hz[ED.activeVFO] = savedFine;
+    }
+    int64_t Fs() { return SR[SampleRate].rate; }
+};
+
+TEST_F(SpectrumScaleTest, ReceiveUsesTheReceiveCenterAndZoom) {
+    SetDualVFOs(true);
+    modeSM.state_id = ModeSm_StateId_SSB_RECEIVE;
+    EXPECT_FALSE(ShowingTransmitSpectrum());
+    EXPECT_EQ(GetDisplayZoom(), (uint32_t)SPECTRUM_ZOOM_2);
+    EXPECT_EQ(GetCenterFreq_Hz(), C - Fs()/4);
+    EXPECT_EQ(GetUpperFreq_Hz() - GetLowerFreq_Hz(), Fs()/2);
+}
+
+TEST_F(SpectrumScaleTest, DualVFOSSBTransmitCentresOnTheCarrierAtTransmitZoom) {
+    SetDualVFOs(true);
+    modeSM.state_id = ModeSm_StateId_SSB_TRANSMIT;
+    int64_t T = GetTXRXFreq(ED.activeVFO);
+    ASSERT_EQ(T, C - FT - Fs()/4);
+
+    EXPECT_TRUE(ShowingTransmitSpectrum());
+    EXPECT_EQ(GetDisplayZoom(), (uint32_t)RXTXZoom);
+    EXPECT_EQ(GetCenterFreq_Hz(), T);
+    EXPECT_EQ(GetLowerFreq_Hz(), T - Fs()/(2*(1 << RXTXZoom)));
+    EXPECT_EQ(GetUpperFreq_Hz(), T + Fs()/(2*(1 << RXTXZoom)));
+
+    // The carrier is in the center bin of the transmit PSD, whatever the fine tune
+    EXPECT_EQ(FreqToBin(T), SPECTRUM_RES/2);
+    // and an offset from it is scaled at the transmit zoom (Fs/8 across SPECTRUM_RES)
+    double binsPerHz = (double)SPECTRUM_RES / ((double)Fs() / (1 << RXTXZoom));
+    EXPECT_NEAR(FreqToBin(T + 2000), SPECTRUM_RES/2 + 2000*binsPerHz, 1.0);
+    EXPECT_NEAR(FreqToBin(T - 2000), SPECTRUM_RES/2 - 2000*binsPerHz, 1.0);
+}
+
+TEST_F(SpectrumScaleTest, TransmitScaleDoesNotDependOnTheReceiveZoom) {
+    SetDualVFOs(true);
+    modeSM.state_id = ModeSm_StateId_SSB_TRANSMIT;
+    int64_t T = GetTXRXFreq(ED.activeVFO);
+    for (uint32_t z = SPECTRUM_ZOOM_MIN; z <= SPECTRUM_ZOOM_MAX; z++) {
+        ED.spectrum_zoom = z;
+        EXPECT_EQ(GetCenterFreq_Hz(), T) << "zoom " << z;
+        EXPECT_EQ(GetUpperFreq_Hz() - GetLowerFreq_Hz(), Fs()/(1 << RXTXZoom)) << "zoom " << z;
+    }
+}
+
+TEST_F(SpectrumScaleTest, DualVFODigitalTransmitAlsoUsesTheTransmitScale) {
+    SetDualVFOs(true);
+    modeSM.state_id = ModeSm_StateId_DIGITAL_TRANSMIT;
+    EXPECT_TRUE(ShowingTransmitSpectrum());
+    EXPECT_EQ(GetCenterFreq_Hz(), GetTXRXFreq(ED.activeVFO));
+    EXPECT_EQ(GetDisplayZoom(), (uint32_t)RXTXZoom);
+}
+
+TEST_F(SpectrumScaleTest, SingleVFOTransmitKeepsTheReceiveScale) {
+    // A single-VFO radio computes no spectrum while transmitting, so the last receive
+    // trace stays on screen and keeps its receive scale
+    SetDualVFOs(false);
+    modeSM.state_id = ModeSm_StateId_SSB_TRANSMIT;
+    EXPECT_FALSE(ShowingTransmitSpectrum());
+    EXPECT_EQ(GetDisplayZoom(), (uint32_t)SPECTRUM_ZOOM_2);
+    EXPECT_EQ(GetCenterFreq_Hz(), C - Fs()/4);
+}
+
+TEST_F(SpectrumScaleTest, TransmitSpectrumIsDrawnAt15dBPerDivision) {
+    ED.spectrumScale = 1; // receive setting: 10 dB/div
+    SetDualVFOs(true);
+
+    modeSM.state_id = ModeSm_StateId_SSB_RECEIVE;
+    EXPECT_EQ(GetSpectrumScale(), &displayScale[1]);
+
+    modeSM.state_id = ModeSm_StateId_SSB_TRANSMIT;
+    EXPECT_STREQ(GetSpectrumScale()->dbText, "15 dB/");
+    EXPECT_EQ(ED.spectrumScale, 1); // the receive setting is left alone
+
+    // One division is 20 px. A 30 dB step (3.0 in psdnew, log10 of power) is two
+    // divisions, 40 px, at 15 dB/div; at the receive 10 dB/div it is 60 px.
+    float32_t saved0 = psdnew[0], saved1 = psdnew[1];
+    psdnew[0] = 2.0f;
+    psdnew[1] = 5.0f;
+    int16_t txStep = pixelnew(1) - pixelnew(0);
+    modeSM.state_id = ModeSm_StateId_SSB_RECEIVE;
+    int16_t rxStep = pixelnew(1) - pixelnew(0);
+    psdnew[0] = saved0;
+    psdnew[1] = saved1;
+    EXPECT_NEAR(txStep, 40, 1);
+    EXPECT_NEAR(rxStep, 60, 1);
+
+    // A single-VFO radio shows the last receive trace, so keeps the receive scale
+    SetDualVFOs(false);
+    modeSM.state_id = ModeSm_StateId_SSB_TRANSMIT;
+    EXPECT_EQ(GetSpectrumScale(), &displayScale[1]);
+}
+
+// ================== SPECTRUM LEVEL SCALE ==================
+// Ticks on the right of the spectrum, one per 20 px division, 0 dB at the bottom.
+TEST_F(SpectrumScaleTest, LevelScaleDBPerDivisionFollowsTheScaleInUse) {
+    SetDualVFOs(true);
+    modeSM.state_id = ModeSm_StateId_SSB_RECEIVE;
+    const float32_t expected[] = {20, 10, 5, 2, 1};
+    for (int32_t i = 0; i < 5; i++){
+        ED.spectrumScale = i;
+        EXPECT_NEAR(GetSpectrumDBPerDivision(), expected[i], 1e-4) << "scale " << i;
+        // the label text agrees with the division size
+        EXPECT_EQ(atoi(GetSpectrumScale()->dbText), (int)expected[i]) << "scale " << i;
+    }
+    modeSM.state_id = ModeSm_StateId_SSB_TRANSMIT;
+    EXPECT_NEAR(GetSpectrumDBPerDivision(), 15.0f, 1e-4);
+}
+
+TEST_F(SpectrumScaleTest, LevelScaleHasSevenTicksFromZeroAtTheBottom) {
+    // 130 px trace area (150 px pane less the 20 px text strip): ticks at 0..6 divisions
+    EXPECT_EQ(GetSpectrumLevelTickCount(), 7);
+}
+
+TEST_F(SpectrumScaleTest, LevelScaleLabelsAreRightOfTheSpectrum) {
+    SetDualVFOs(true);
+    modeSM.state_id = ModeSm_StateId_SSB_RECEIVE;
+    ED.spectrumScale = 1; // 10 dB/div: labels 0..60, all two characters or fewer
+    RA8875ClearPrintLog();
+    DrawSpectrumLevelAxis();
+    ASSERT_EQ(RA8875PrintLogSize(), 6u); // 7 ticks; the bottom (0 dB) one is unlabelled
+    // The spectrum frame's right edge is at x = 519; labels sit right of the ticks
+    for (unsigned i = 0; i < RA8875PrintLogSize(); i++){
+        EXPECT_GT(RA8875PrintLogEntry(i).x, 519) << "label " << i;
+        EXPECT_FALSE(RA8875PrintLogEntry(i).customFont) << "label " << i;
+    }
+}
+
+// ================== SPECTRUM GRID ==================
+extern struct SecondaryMenuOption DisplayOptions[5];
+
+TEST(SpectrumGrid, DisplayMenuHasAGridToggle) {
+    const SecondaryMenuOption *grid = nullptr;
+    for (int i = 0; i < 5; i++)
+        if (strcmp(DisplayOptions[i].label, "Spectrum grid") == 0) grid = &DisplayOptions[i];
+    ASSERT_NE(grid, nullptr);
+    EXPECT_EQ(grid->action, variableOption);
+    ASSERT_NE(grid->varPam, nullptr);
+    EXPECT_EQ(grid->varPam->type, TYPE_BOOL);
+    EXPECT_EQ(grid->varPam->variable, (void *)&ED.spectrumGrid);
+    EXPECT_NE(grid->postUpdateFunc, nullptr); // redraws the spectrum overlay
+
+    bool saved = ED.spectrumGrid;
+    ED.spectrumGrid = false;
+    IncrementVariable(grid->varPam);
+    EXPECT_TRUE(ED.spectrumGrid);
+    DecrementVariable(grid->varPam);
+    EXPECT_FALSE(ED.spectrumGrid);
+    ED.spectrumGrid = saved;
+}
+
+TEST(SpectrumGrid, SettingRoundTripsThroughStorage) {
+    bool saved = ED.spectrumGrid;
+    InitializeStorage();
+    ED.spectrumGrid = true;
+    SaveDataToStorage(false);
+    ED.spectrumGrid = false;
+    RestoreDataFromStorage();
+    EXPECT_TRUE(ED.spectrumGrid);
+    ED.spectrumGrid = false;
+    SaveDataToStorage(false);
+    ED.spectrumGrid = true;
+    RestoreDataFromStorage();
+    EXPECT_FALSE(ED.spectrumGrid);
+    ED.spectrumGrid = saved;
+}
+
+TEST_F(SpectrumScaleTest, FrequencyTicksAreEvenlySpacedInsideTheDisplay) {
+    SetDualVFOs(true);
+    for (ModeSm_StateId st : {ModeSm_StateId_SSB_RECEIVE, ModeSm_StateId_SSB_TRANSMIT}){
+        modeSM.state_id = st;
+        for (uint32_t z = SPECTRUM_ZOOM_MIN; z <= SPECTRUM_ZOOM_MAX; z++){
+            ED.spectrum_zoom = z;
+            double f[16], step;
+            uint8_t n = GetFrequencyTicks(f, 16, &step);
+            ASSERT_GE(n, 4) << "zoom " << z;
+            for (uint8_t i = 0; i < n; i++){
+                EXPECT_GE(f[i]*1000.0, (double)GetLowerFreq_Hz() - 1e-3) << "zoom " << z;
+                EXPECT_LE(f[i]*1000.0, (double)GetUpperFreq_Hz() + 1e-3) << "zoom " << z;
+                if (i > 0) EXPECT_NEAR(f[i] - f[i-1], step, 1e-9) << "zoom " << z;
+            }
+            // The frequency labels are drawn at these same ticks
+            RA8875ClearPrintLog();
+            DrawFrequencyBarValue();
+            EXPECT_EQ(RA8875PrintLogSize(), (unsigned)n) << "zoom " << z;
+        }
+    }
+}
+
+// ================== WATERFALL IN TRANSMIT ==================
+// ShowSpectrum() draws one of NCHUNKS (6) chunks per call and adds a waterfall line
+// every second sweep. 30 calls is at least 4 complete sweeps from any starting chunk.
+static unsigned WaterfallLinesAfterSweeps(void){
+    RA8875ClearWriteRectCount();
+    for (int i = 0; i < 30; i++)
+        ShowSpectrum();
+    return RA8875WriteRectCount();
+}
+
+TEST_F(SpectrumScaleTest, WaterfallScrollsInReceive) {
+    SetDualVFOs(true);
+    modeSM.state_id = ModeSm_StateId_SSB_RECEIVE;
+    EXPECT_GE(WaterfallLinesAfterSweeps(), 2u);
+}
+
+TEST_F(SpectrumScaleTest, DualVFOWaterfallKeepsScrollingInTransmit) {
+    SetDualVFOs(true);
+    modeSM.state_id = ModeSm_StateId_SSB_TRANSMIT;
+    EXPECT_GE(WaterfallLinesAfterSweeps(), 2u);
+    modeSM.state_id = ModeSm_StateId_DIGITAL_TRANSMIT;
+    EXPECT_GE(WaterfallLinesAfterSweeps(), 2u);
+}
+
+TEST_F(SpectrumScaleTest, SingleVFOWaterfallStaysFrozenInTransmit) {
+    // No transmit spectrum to draw from
+    SetDualVFOs(false);
+    modeSM.state_id = ModeSm_StateId_SSB_TRANSMIT;
+    EXPECT_EQ(WaterfallLinesAfterSweeps(), 0u);
+}

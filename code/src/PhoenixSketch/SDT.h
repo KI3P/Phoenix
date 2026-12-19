@@ -23,7 +23,7 @@ If not, see <https://www.gnu.org/licenses/>.
 #include "Config.h"
 
 #define RIGNAME "T41-EP SDT"
-#define VERSION "Phx V1.6.2"
+#define VERSION "Phx V1.7.0"
 
 #include "BuildInfo.h"
 
@@ -309,6 +309,7 @@ extern struct config_t {
     int32_t spectrumScale = 1;      /** dB/pixel selection for spectrum display */
     int16_t spectrumNoiseFloor[NUMBER_OF_BANDS] = {50,50,50,50,50,50,50,50,50,50,50,50,50 }; /** Shift spectrum up/down on display */
     int8_t spectrumFloorAuto = 1;   /** Automatically adjust the spectrum floor */
+    bool spectrumGrid = false;      /** Draw the grid on the spectrum display */
     uint32_t spectrum_zoom = 1;     /** Zoom level for spectrum */
     uint8_t sampleRate = SAMPLE_RATE_192K; /** Audio sample rate selector (index into SR[]) */
     int32_t CWFilterIndex = 5;      /** Selects the receive CW audio filter */
