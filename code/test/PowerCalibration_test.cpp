@@ -2625,8 +2625,13 @@ TEST_F(PowerCalAutoTest, Level3TakesAWattmeterReadingAtEveryCWPoint) {
     Select();
     Select();
     ASSERT_TRUE(RunUntil(PowerCalSm_StateId_PROMPT));
+#ifdef USE_ANALOG_SWR
+    EXPECT_EQ(meterEntries, 2u * 9u) << "8 levels and the drift repeat per band";
+    EXPECT_EQ(collects[AUTO_STAGE_LOAD], 2u * 10u);
+#else
     EXPECT_EQ(meterEntries, 2u * 8u) << "7 levels and the drift repeat per band";
     EXPECT_EQ(collects[AUTO_STAGE_LOAD], 2u * 9u);
+#endif
 }
 
 TEST_F(PowerCalAutoTest, OnlyTheLevel1LoadStageCanBeSkipped) {
@@ -3593,7 +3598,7 @@ TEST_F(PowerCalAutoDiodeTest, Level3FitsTheDetectorsAndEachBand){
         EXPECT_EQ(r->failBits, 0u) << bands[band].name;
         EXPECT_NEAR(r->leak, diode.leak, 0.005f) << bands[band].name;
     }
-    EXPECT_EQ(meterEntries, 2u * 8u) << "8 wattmeter points a band";
+    EXPECT_EQ(meterEntries, 2u * 9u) << "9 wattmeter points a band";
     Accept();
     for (int32_t band : {BAND_40M, BAND_20M}){
         SCOPED_TRACE(bands[band].name);
@@ -3684,7 +3689,7 @@ TEST_F(PowerCalAutoDiodeTest, OneBandLevel3FitsEverythingOnThatBand){
     ChangeAutoCalBands(BAND_40M - BAND_160M);
     ASSERT_EQ(autoCal.bandMask, 1u << BAND_40M);
     DRunSession();
-    EXPECT_EQ(meterEntries, 8u) << "8 wattmeter points, one band";
+    EXPECT_EQ(meterEntries, 9u) << "9 wattmeter points, one band";
     EXPECT_EQ(GetAutoCalResult(BAND_40M)->failBits, 0u);
     EXPECT_FALSE(GetAutoCalResult(BAND_20M)->inSession);
     Accept();

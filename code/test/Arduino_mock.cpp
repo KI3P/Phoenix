@@ -204,8 +204,16 @@ void setSyncProvider(getExternalTime getTimeFunction) {
 
 // Note: initTempMon is defined in Globals.cpp, no mock needed
 
-int64_t tstart;
-int64_t tstartMicros;
+// The host clock. tv_sec is 32 bits on Windows, so widen it before scaling: the
+// product overflowed, and MyDelay() never ended in a test that had not called
+// StartMillis(). Time starts at zero with the program, as on the radio.
+static int64_t HostMicros(void){
+    struct timeval tv;
+    gettimeofday(&tv,NULL);
+    return (int64_t)1000000 * tv.tv_sec + tv.tv_usec;
+}
+int64_t tstart = HostMicros() / 1000;
+int64_t tstartMicros = HostMicros();
 
 void cli(void){}
 void sei(void){}
@@ -214,8 +222,8 @@ void delayMicroseconds(uint32_t usec){}
 void StartMillis(void){
     struct timeval tv;
     gettimeofday(&tv,NULL);
-    tstart = (int64_t)(1000 * tv.tv_sec) + (int64_t)((float32_t)tv.tv_usec/1000);
-    tstartMicros = (int64_t)(1000000 * tv.tv_sec) + (int64_t)tv.tv_usec;
+    tstart = (int64_t)1000 * tv.tv_sec + (int64_t)((float32_t)tv.tv_usec/1000);
+    tstartMicros = (int64_t)1000000 * tv.tv_sec + (int64_t)tv.tv_usec;
 }
 
 void AddMillisTime(uint64_t delta_ms){
@@ -226,13 +234,13 @@ void AddMillisTime(uint64_t delta_ms){
 int64_t millis(void){
     struct timeval tv;
     gettimeofday(&tv,NULL);
-    return (int64_t)(1000 * tv.tv_sec) + (int64_t)((float32_t)tv.tv_usec/1000) - tstart;
+    return (int64_t)1000 * tv.tv_sec + (int64_t)((float32_t)tv.tv_usec/1000) - tstart;
 }
 
 uint32_t micros(void){
     struct timeval tv;
     gettimeofday(&tv,NULL);
-    int64_t current_micros = (int64_t)(1000000 * tv.tv_sec) + (int64_t)tv.tv_usec;
+    int64_t current_micros = (int64_t)1000000 * tv.tv_sec + (int64_t)tv.tv_usec;
     return (uint32_t)(current_micros - tstartMicros);
 }
 

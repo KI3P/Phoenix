@@ -183,6 +183,68 @@ TEST(SWRDiodeCal, ShapeFitOfTheBenchReadings){
     EXPECT_LT(f.worst_dB, 0.35f);
 }
 
+/**
+ * Level 3's wattmeter points on a PA that saturates in CW: radio 1's stored
+ * 160 m curve (P_sat 8.1 W, k 12.3, shape 1.53), whose first 8 dB of
+ * attenuation hardly change the power. Each reading is entered 0.1 dB off,
+ * alternately high and low, as a wattmeter entry can be.
+ */
+static int Level3Points(struct SWRDiodePoint *pts, const float32_t *atten_dB, int n,
+                        const struct SWRDiodeChannel *ch){
+    const double Psat_W = 8.101, k = 12.346, s = 1.5326;
+    int m = 0;
+    for (int i = 0; i < n; i++){
+        double z = pow(k * pow(10.0, -atten_dB[i] / 10.0), s);
+        float32_t P = (float32_t)(Psat_W * pow(tanh(z), 1.0 / s));
+        if (P < 0.4f) continue;                     // AUTO_DIODE_METER_MIN_W
+        float32_t entered = P * powf(10.0f, ((i % 2) ? -0.1f : 0.1f) / 10.0f);
+        pts[m].pin_mV = SWRDiodePinFromVp(SWRDiodeVpFromPower(P, 20.0f), 1.3f, ch);
+        pts[m].line_W = entered;
+        m++;
+    }
+    return m;
+}
+
+TEST(SWRDiodeCal, Level3AttenuationsReachTheDetectorFitsRange){
+    const struct SWRDiodeChannel truth = {0.62f, 8.0e-3f, SWRDIODE_NVT_V};
+    // The level 3 list in HardwareSm_PowerAutoCalibration.cpp, without the drift repeat
+    const float32_t atten[] = {0, 4, 8, 11, 14, 17, 20, 22};
+    struct SWRDiodePoint pts[8];
+    int n = Level3Points(pts, atten, 8, &truth);
+    ASSERT_EQ(n, 8);
+    float32_t hi = pts[0].line_W, lo = pts[0].line_W;
+    for (int i = 1; i < n; i++){
+        hi = fmaxf(hi, pts[i].line_W);
+        lo = fminf(lo, pts[i].line_W);
+    }
+    EXPECT_GT(10.0f * log10f(hi / lo), 10.0f) << "the fit needs 6 dB or more";
+    struct SWRDiodeFit f = SWRDiodeFitShape(pts, n, 1.3f, 20.0f, SWRDIODE_NVT_V);
+    ASSERT_TRUE(f.valid);
+    EXPECT_NEAR(f.k, 0.62f, 0.03f);
+    EXPECT_LT(f.rms_dB, 0.15f);
+    // The model then reads the line within 0.15 dB from 0.5 to 8 W
+    struct SWRDiodeChannel fitted = {f.k, f.isrl_V, SWRDIODE_NVT_V};
+    for (float32_t P = 0.5f; P <= 8.0f; P *= 1.25f){
+        float32_t pin = SWRDiodePinFromVp(SWRDiodeVpFromPower(P, 20.0f), 1.3f, &truth);
+        float32_t read = SWRDiodePower_W(SWRDiodeVpFromPin(pin, 1.3f, &fitted), 20.0f);
+        EXPECT_NEAR(10.0f * log10f(read / P), 0.0f, 0.15f) << P << " W";
+    }
+}
+
+TEST(SWRDiodeCal, Level3EarlierAttenuationsSpanTooLittle){
+    // The list before 2026-12-21: 0 to 13 dB stays near saturation
+    const struct SWRDiodeChannel truth = {0.62f, 8.0e-3f, SWRDIODE_NVT_V};
+    const float32_t atten[] = {0, 2, 4, 6, 8, 10, 13};
+    struct SWRDiodePoint pts[7];
+    int n = Level3Points(pts, atten, 7, &truth);
+    float32_t hi = pts[0].line_W, lo = pts[0].line_W;
+    for (int i = 1; i < n; i++){
+        hi = fmaxf(hi, pts[i].line_W);
+        lo = fminf(lo, pts[i].line_W);
+    }
+    EXPECT_LT(10.0f * log10f(hi / lo), 3.0f) << "under the 6 dB the fit needs";
+}
+
 TEST(SWRDiodeCal, ShapeFitNeedsThreePoints){
     struct SWRDiodePoint pts[] = {{2268.8f, 9.12f}, {1712.1f, 5.37f}};
     EXPECT_FALSE(SWRDiodeFitShape(pts, 2, 1.3f, 20.0f, SWRDIODE_NVT_V).valid);

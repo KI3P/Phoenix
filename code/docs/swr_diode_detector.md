@@ -83,7 +83,7 @@ is the log-amp one with the diode model in its fits:
 
 | Step | Connector | What it gives |
 | --- | --- | --- |
-| Load | 50 Ω load (through the wattmeter at levels 2 and 3) | Levels 1 and 2: an 8-point attenuator sweep (0, 6, 12, 18, 21, 24, 27, 31.5 dB), denser where the PA comes out of saturation. Level 2: each band's forward coupling from readings near 2 W and at full power. Level 3: 8 readings, full power down to 13 dB less, plus a repeat for drift; the forward detector's shape (`k`, `Is·RL`) fitted on 20 m (or the first band) with its coupling held at 20 dB, then every band's coupling. All levels: the PA curve and SSB gain. |
+| Load | 50 Ω load (through the wattmeter at levels 2 and 3) | Levels 1 and 2: an 8-point attenuator sweep (0, 6, 12, 18, 21, 24, 27, 31.5 dB), denser where the PA comes out of saturation. Level 2: each band's forward coupling from readings near 2 W and at full power. Level 3: 8 wattmeter readings at 0, 4, 8, 11, 14, 17, 20 and 22 dB, plus a repeat of 4 dB for drift. The PA is saturated in CW until about 8 dB, so the first three give the PA curve its ceiling and the rest run down to about 0.5 W, 11 to 14 dB of line power for the detector fit (the earlier 0–13 dB list gave only 2–6 dB); readings under 0.4 W are left out of the detector fit; the forward detector's shape (`k`, `Is·RL`) fitted on 20 m (or the first band) with its coupling held at 20 dB, then every band's coupling. All levels: the PA curve and SSB gain. |
 | Low standard | the resistor below 50 Ω (25.7 Ω: Γ = −0.321, SWR 1.95) | swept by the SSB tone in 4 steps of 3 dB: about 10, 5, 2.5 and 1.25 W |
 | High standard | the resistor above 50 Ω (90.8 Ω: Γ = +0.290, SWR 1.82) | the same |
 

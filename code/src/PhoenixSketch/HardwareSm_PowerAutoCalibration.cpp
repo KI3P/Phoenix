@@ -47,8 +47,13 @@ If not, see <https://www.gnu.org/licenses/>.
 #else
 #define AUTO_LOAD_SWEEP_POINTS  12    // levels 1 and 2: the attenuator sweep
 #endif
+#ifdef USE_ANALOG_SWR
+#define AUTO_LEVEL3_POINTS       9    // level 3: 8 wattmeter levels plus the drift repeat
+#define AUTO_LEVEL3_FIT_POINTS   8    // level 3: the points the forward detector is fitted to
+#else
 #define AUTO_LEVEL3_POINTS       8    // level 3: 7 wattmeter levels plus the drift repeat
 #define AUTO_LEVEL3_FIT_POINTS   7    // level 3: the points the forward line is fitted to
+#endif
 #define AUTO_LEVEL3_DRIFT_FIRST  1    // level 3: the point the drift repeat repeats
 #define AUTO_MAX_LOAD_POINTS    14    // level 2: the sweep, the 2 W wattmeter point and the ceiling's
 #ifdef USE_ANALOG_SWR
@@ -98,7 +103,9 @@ static const float32_t sweepAtten_dB[AUTO_LOAD_SWEEP_POINTS] = {0, 6, 12, 18, 21
 #else
 static const float32_t sweepAtten_dB[AUTO_LOAD_SWEEP_POINTS] = {0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 31.5};
 #endif
+#ifndef USE_ANALOG_SWR
 static const float32_t level3Atten_dB[AUTO_LEVEL3_POINTS] = {0, 5, 10, 15, 20, 25, 31.5, 5};
+#endif
 
 // One calibration point: the drive and the averaged bridge readings
 struct AutoPoint {
@@ -158,8 +165,11 @@ static void RequestAutoService(void){
 #ifdef USE_ANALOG_SWR
 // ---------- The diode detectors: the session's detector model (more below StorePoint's helpers)
 
-// Level 3 on diodes: 10 W down to about 0.5 W, a wattmeter's range, then the repeat
-static const float32_t level3AttenDiode_dB[AUTO_LEVEL3_POINTS] = {0, 2, 4, 6, 8, 10, 13, 2};
+// Level 3 on diodes: the PA saturates in CW until about 8 dB, so the first three
+// points give the PA curve its ceiling and the rest run down the knee to about
+// 0.5 W (11 to 14 dB of line power for the detector fit), then the repeat of 4 dB
+static const float32_t level3AttenDiode_dB[AUTO_LEVEL3_POINTS] = {0, 4, 8, 11, 14, 17, 20, 22, 4};
+static_assert(AUTO_LEVEL3_DRIFT_FIRST == 1, "the drift repeat repeats the 4 dB point");
 #define AUTO_DIODE_REFLECTION_START_W   10.0f // the standards' first point
 #define AUTO_DIODE_LOAD_MIN_W           0.05f // the load-present check needs this much forward power...
 #define AUTO_DIODE_LOAD_MAX_GAMMA       0.5f  // ...and fails above this |Gamma| (SWR 3)
