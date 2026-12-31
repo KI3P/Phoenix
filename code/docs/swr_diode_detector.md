@@ -135,7 +135,52 @@ coupling far from forward, `leak` bridge leak too large, `S50` load SWR too high
 more than 20 %: the PA was unstable into the load, so AUTO unkeyed at once and left the rest
 of that band's stage (on the bench: 10 m into resistors on long leads; keep the leads short).
 
-## 5. CAT
+### Which level to use
+
+- **First calibration, or after changing a detector part or RV19 / RV27:** level 3 on all
+  bands. It fits the detectors' shape as well as each band's couplings.
+- **After a change to the PA, filters or coax:** level 2 on the bands affected. It keeps the
+  stored shape and refits the couplings, the PA curve and the SSB gain.
+
+**Do not run level 3 without 20 m in the session.** There is one detector shape for the
+whole radio, not one per band. Level 3 fits it on 20 m, or on the first band chosen if 20 m
+is not included, and storing it replaces the shape that *every* band uses. The bands left
+out then keep couplings that were fitted with the old shape. To redo one band, use level 2.
+
+Storing with some bands failed is safe: a failed band keeps its previous calibration. The
+exception is the band the shape was fitted on (20 m at level 3). If it fails, discard and
+repeat, because the other bands were fitted with a shape that will not be stored.
+
+### Setting RV19 before the first calibration
+
+Set RV19 for about 2.4 V on pin 26 at full power on 40 m, into 50 Ω. With `k` near 0.8 that
+leaves the pin clear of its 3.3 V limit up to about 18 W. Set too high, the pin clips and
+the top of the detector fit is wrong; too low, more of the range falls in the dead zone.
+
+### Repeatability on the bench
+
+- Two radios, all 11 bands (160 m to 6 m), pass at level 2 (December 2026).
+- Forward power read by the radio within about 0.2 dB of the wattmeter on the 7 bands checked,
+  on one radio, with the stored calibration.
+- Causes of failed bands that were not the firmware: a loose connector on the 25 Ω load,
+  an intermittent Teensy socket contact at pin 26, and a poor coax joint between the
+  amplifier and the LPF board.
+
+## 5. The SSB power display (PEP and AVG)
+
+On SSB and digital transmit the home screen shows PEP and average power. These come from
+the transmit signal in the DSP (`PowerMeter.h`), scaled to watts by the band's SSB
+calibration, on diode and log-amp builds alike. The diode bridge supplies:
+
+- the SWR, from the averages of forward and reflected power; and
+- a correction of up to ±3 dB per band, learned only from a steady carrier sent through
+  the DSP (a single tone, FT8), never from voice. A `*` marks a correction above 1.5 dB.
+
+So on voice the PEP is what the signal asks for, not a measurement at the antenna. It does
+not know the PA's limit: overdriven audio with CESSB off can show far more than the PA can
+deliver. Read a PEP above the PA's full power as overdrive.
+
+## 6. CAT
 
 | Command | |
 | --- | --- |
@@ -146,7 +191,7 @@ of that band's stage (on the bench: 10 m into resistors on long leads; keep the 
 `code/tools/Measure-SWRBridge.ps1` keys a CW carrier over CAT, reads `BR`, asks for the
 wattmeter reading in dBm and writes a CSV, for fitting by hand.
 
-## 6. Limits
+## 7. Limits
 
 - Below about 40–90 mW on the line a detector is in its dead zone: a reflection of 2 %
   at 10 W reads as about |Γ| 0.02 (SWR 1.04) whatever it is. That is why the ATU tunes at
@@ -157,7 +202,7 @@ wattmeter reading in dBm and writes a CSV, for fitting by hand.
   extrapolates.
 - The model holds `nVt` at 27 mV; `k` and `Is·RL` absorb a different diode.
 
-## 7. Tests
+## 8. Tests
 
 `SWRDiode_test.cpp` (the model and the fits, including the 20 m bench readings),
 `LPFBoard_test.cpp` (`AnalogBridgeTest`, `AnalogBridgePowerTest`),
