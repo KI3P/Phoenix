@@ -86,6 +86,19 @@ void PerformSignalProcessing(void){
             }
             break;
         }
+#ifdef USE_ANALOG_SWR
+        // The diode detectors' pins with no RF: the zero their readings are
+        // measured from
+        case (ModeSm_StateId_SSB_RECEIVE):
+        case (ModeSm_StateId_CW_RECEIVE):
+        case (ModeSm_StateId_DIGITAL_RECEIVE):{
+            if ((millis()-swrTimer_ms) > 100){
+                SampleSWRBridgeZero();
+                swrTimer_ms = millis();
+            }
+            break;
+        }
+#endif
         default:{
             break;
         }

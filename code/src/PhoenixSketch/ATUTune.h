@@ -59,6 +59,9 @@ If not, see <https://www.gnu.org/licenses/>.
 #define ATU_TUNE_TIMEOUT_MS     20000   // whole program (a search is at most 120 readings)
 #define ATU_MIN_FWD_W           0.1f    // below this the reading is not valid
 #define ATU_DEFAULT_TUNE_POWER_W 2.0f
+#ifdef USE_ANALOG_SWR
+#define ATU_DIODE_MIN_TUNE_POWER_W 10.0f // the diode detectors need this much to see a small reflection
+#endif
 
 #define ATU_MAX_READINGS        128     // readings kept in the record
 
@@ -229,6 +232,19 @@ bool ATUApplyForAntenna(int32_t band, int32_t antenna);
  * in receive. Does nothing while a tuner program runs.
  */
 void ATUApplyStoredIfChanged(int32_t band, int32_t antenna);
+
+#ifdef USE_ANALOG_SWR
+/**
+ * @brief Bypass the network for the automatic power and SWR calibration
+ *
+ * The calibration's loads must be on the bridge itself, not seen through an L/C
+ * network tuned for an antenna. Called on entering the calibration, from the power
+ * calibration screen (carrier off, T/R relay in TX) or in receive; refused while keyed.
+ * While it runs ATUApplyStoredIfChanged() does nothing; afterwards it puts the
+ * stored setting back, as this forgets the band and antenna last applied.
+ */
+void ATUBypassForCalibration(void);
+#endif
 
 /**
  * @brief Enable or bypass the ATU on an antenna (saved), applied at once if it is the

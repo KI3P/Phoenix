@@ -39,6 +39,7 @@
 #include <cmath>
 
 #include "../src/PhoenixSketch/SDT.h"
+#include "SWRTestMode.h"
 #include "Adafruit_I2CDevice.h"
 
 #define GETHWRBITS(LSB,len) ((hardwareRegister >> LSB) & ((1 << len) - 1))
@@ -785,7 +786,7 @@ protected:
  * the short on 10 m; radio 1's forward detector over-reads in saturation on
  * 10 m. Ends with HOME, back in receive.
  */
-TEST_P(PowerAutoCalE2E, Level3FullSessionFromTheMenu) {
+TEST_P(PowerAutoCalE2E, AD7991_ONLY(Level3FullSessionFromTheMenu)) {
     int32_t operatorBand = ED.currentBand[ED.activeVFO];
     int64_t operatorFreq = ED.centerFreq_Hz[ED.activeVFO];
 
@@ -884,7 +885,7 @@ TEST_P(PowerAutoCalE2E, Level3FullSessionFromTheMenu) {
  * oscillates into both the open and the short fails, and RETRY repeats only
  * that band once the fault is cleared.
  */
-TEST_P(PowerAutoCalE2E, Level1AbortRetryAndAccept) {
+TEST_P(PowerAutoCalE2E, AD7991_ONLY(Level1AbortRetryAndAccept)) {
     NavigateToPowerCalibration();
     StartAuto(1);
     Press(MENU_OPTION_SELECT);

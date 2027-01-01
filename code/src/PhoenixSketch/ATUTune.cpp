@@ -102,17 +102,37 @@ bool ATUTuneRelaysAllowed(void){
     return modeSM.state_id == ModeSm_StateId_ATU_TUNE_SPACE;
 }
 
+#ifndef USE_ANALOG_SWR
 float ATUTunePower_W(void){ return ED.ATU_TunePower_W; }
+#else
+/**
+ * The diode detectors cannot see a reflection of a few percent at a low power
+ * (SWRDiode.h, the dead zone), so the tuner uses at least
+ * ATU_DIODE_MIN_TUNE_POWER_W whatever the setting.
+ */
+float ATUTunePower_W(void){
+    float p = ED.ATU_TunePower_W;
+    if ((p < 0.5f) || (p > 10.0f)) p = ATU_DEFAULT_TUNE_POWER_W;
+    return (p < ATU_DIODE_MIN_TUNE_POWER_W) ? ATU_DIODE_MIN_TUNE_POWER_W : p;
+}
+#endif
 
 void SetATUTunePower_W(float power_W){
+#ifdef USE_ANALOG_SWR
+    if (power_W < ATU_DIODE_MIN_TUNE_POWER_W) power_W = ATU_DIODE_MIN_TUNE_POWER_W;
+#endif
     if (power_W < 0.5f) power_W = 0.5f;
     if (power_W > 10.0f) power_W = 10.0f;
     ED.ATU_TunePower_W = power_W;
 }
 
 float ATUTuneAttenuation_dB(void){
+#ifdef USE_ANALOG_SWR
+    float p = ATUTunePower_W();
+#else
     float p = ED.ATU_TunePower_W;
     if ((p < 0.5f) || (p > 10.0f)) p = ATU_DEFAULT_TUNE_POWER_W;
+#endif
     return CalculateCWAttenuation(p, &ED.PA100Wactive);
 }
 
@@ -205,6 +225,17 @@ bool ATUApplyForAntenna(int32_t band, int32_t antenna){
     appliedAntenna = antenna;
     return true;
 }
+
+#ifdef USE_ANALOG_SWR
+void ATUBypassForCalibration(void){
+    // The power calibration screen holds the T/R relay in TX with the carrier off
+    // (RFCWSpace), as the tuner does between its readings: safe to switch the relays
+    if (!BoardPresent()) return;
+    if (!ATUChangeAllowed() && (GetRFHardwareState() != RFCWSpace)) return;
+    SetATUPacked(ATUBypassFor(ATUCurrentAntenna()));
+    ForgetApplied();      // so the stored setting goes back on afterwards
+}
+#endif
 
 void ATUApplyStoredIfChanged(int32_t band, int32_t antenna){
     if ((band == appliedBand) && (antenna == appliedAntenna)) return;
@@ -328,6 +359,16 @@ static void Finish(ATUResultCode code, uint32_t setting){
  */
 static float ReadingToGamma(const SWRBridgeStats &st){
     if (st.n < ATU_COLLECT_MIN_SAMPLES) return -1.0f;
+#ifdef USE_ANALOG_SWR
+    // The diode model on the mean pin voltages (a steady carrier). A reflection
+    // in the detectors' dead zone reads as a small |Gamma|, about 0.02 at 10 W:
+    // the match is at least that good, which the search treats as a good match.
+    float pf, pr;
+    DiodeLinePowers(st.fwdMean_mV, st.refMean_mV, &pf, &pr);
+    record.fwd_W = pf;
+    if (record.fwd_W < ATU_MIN_FWD_W) return -1.0f;
+    return sqrtf(pr / pf);
+#else
     int32_t band = ATUCurrentBand();
     float m_f = SWRCAL_NOMINAL_SLOPE_MV_PER_DB + ED.SWR_F_SlopeAdj[band];
     float b_f = ED.SWR_F_Offset[band] - SWRCAL_OFFSET_CONSTANT_DB;
@@ -337,7 +378,28 @@ static float ReadingToGamma(const SWRBridgeStats &st){
     record.fwd_W = powf(10.0f, (pf_dBm - 30.0f) / 10.0f);
     if (record.fwd_W < ATU_MIN_FWD_W) return -1.0f;
     return SWRCalGamma(st.fwdMean_mV, st.refMean_mV, m_f, b_f, m_r, b_r);
+#endif
 }
+
+#ifdef USE_ANALOG_SWR
+/**
+ * PRIVATE: The diode bridge's parameters for a band are usable.
+ *
+ * The tuner looks for the setting with the smallest |Gamma|, and an error in
+ * the scale of |Gamma| (the two couplings' difference, a dB or so before a
+ * calibration) does not move that minimum. So the defaults are good enough to
+ * tune with; only parameters that cannot be right refuse with NO CAL.
+ */
+static bool DiodeBridgeUsable(int32_t band){
+    for (int c = 0; c < 2; c++){
+        if ((ED.SWRDiode_k[c] < 0.05f) || (ED.SWRDiode_k[c] > 1.5f)) return false;
+        if (ED.SWRDiode_IsRL_V[c] <= 0.0f) return false;
+        if (ED.SWRDiode_nVt_V[c] <= 0.0f) return false;
+        if ((ED.SWRDiode_Coupling_dB[band][c] <= 0.0f) || (ED.SWRDiode_Coupling_dB[band][c] > 40.0f)) return false;
+    }
+    return true;
+}
+#endif
 
 ATUResultCode ATUTuneStart(ATUProgram program){
     ATUResultCode refuse = ATU_OK;
@@ -359,7 +421,11 @@ ATUResultCode ATUTuneStart(ATUProgram program){
         refuse = ATU_REFUSED_MODE;
     } else if (!IsTxAllowed()){
         refuse = ATU_REFUSED_BAND;
+#ifdef USE_ANALOG_SWR
+    } else if ((band < 0) || (band >= NUMBER_OF_BANDS) || !DiodeBridgeUsable(band)){
+#else
     } else if ((band < 0) || (band >= NUMBER_OF_BANDS) || ((ED.SWR_CalLevel[band] & 0x0F) == 0)){
+#endif
         refuse = ATU_REFUSED_UNCALIBRATED;
     }
     if (refuse != ATU_OK){

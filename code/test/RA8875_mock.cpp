@@ -3,6 +3,7 @@
 #include <iostream>
 #include <iomanip>
 #include <vector>
+#include <cstring>
 
 RA8875::RA8875(uint8_t cs, uint8_t rst) : _cs(cs), _rst(rst), _font_scale(1), _cursor_x(0), _cursor_y(0), _text_color(RA8875_WHITE), _custom_font(nullptr) {
 }
@@ -78,16 +79,16 @@ unsigned RA8875PrintLogSize() {
 
 RA8875PrintRecord RA8875PrintLogEntry(unsigned index) {
     if (index >= printLog.size())
-        return {0, 0, false, 0};
+        return {0, 0, false, 0, 0};
     return printLog[index];
 }
 
-void RA8875::recordPrint() {
-    printLog.push_back({_cursor_x, _cursor_y, _custom_font != nullptr, _font_scale});
+void RA8875::recordPrint(uint16_t length) {
+    printLog.push_back({_cursor_x, _cursor_y, _custom_font != nullptr, _font_scale, length});
 }
 
 void RA8875::print(const char* text) {
-    recordPrint();
+    recordPrint(text ? (uint16_t)strlen(text) : 0);
 }
 
 void RA8875::print(const String& str) {

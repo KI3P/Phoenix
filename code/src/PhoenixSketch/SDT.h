@@ -405,6 +405,20 @@ extern struct config_t {
     float32_t ATU_TunePower_W = 2.0f; /** Carrier power the ATU tunes with */
     bool ATU_Enabled[ATU_NUM_ANTENNAS] = {true,true,true,true}; /** ATU in use on this antenna (else always bypassed) */
     bool ATU_BalunOut[ATU_NUM_ANTENNAS] = {}; /** This antenna is on the ATU's balun output (K18), not the coax */
+#ifdef USE_ANALOG_SWR
+    // Diode-detector SWR bridge (SWRDiode.h). Index [0] forward, [1] reflected.
+    // The detector numbers belong to the parts, the same on every band; the
+    // coupling is per band. Defaults: the 20 m bench fit of 2026-11-24, a 20 dB
+    // coupler, and the 25.7 / 90.8 Ohm reflection standards.
+    float32_t SWRDiode_k[2] = {0.809f, 0.809f}; /** Pin volts per hold-capacitor volt (pot RV19 / RV27) */
+    float32_t SWRDiode_IsRL_V[2] = {3.16e-3f, 3.16e-3f}; /** Diode saturation current times load resistance, V */
+    float32_t SWRDiode_nVt_V[2] = {0.027f, 0.027f}; /** Diode ideality factor times thermal voltage, V */
+    float32_t SWRDiode_Coupling_dB[NUMBER_OF_BANDS][2] = {{20,20},{20,20},{20,20},{20,20},{20,20},{20,20},
+        {20,20},{20,20},{20,20},{20,20},{20,20},{20,20},{20,20}}; /** Coupler loss, line to termination, per band */
+    uint8_t SWRDiode_CalFlags[NUMBER_OF_BANDS] = {}; /** SWRDIODE_CAL_* bits: what has been calibrated on this band */
+    uint32_t SWRDiode_CalDate[NUMBER_OF_BANDS] = {}; /** Time of the band's last calibration (seconds since 1970) */
+    float32_t SWRDiode_StdOhms[2] = {25.7f, 90.8f}; /** Measured resistance of the low and high reflection standards */
+#endif
 } ED;
 
 // Define a structure to hold the results of built-in-test routine

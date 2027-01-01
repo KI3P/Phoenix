@@ -946,6 +946,13 @@ void HandleButtonPress(int32_t button){
                 }
                 case (15):{
                     // Change power increment
+#ifdef USE_ANALOG_SWR
+                    // (the resistance entry's step on a reflection standard's prompt)
+                    if (AutoCalEditingStandard()){
+                        ChangeAutoCalStandardStep();
+                        break;
+                    }
+#endif
                     ChangePowerIncrement();
                     break;
                 }
@@ -1392,15 +1399,28 @@ void ConsumeInterrupt(void){
                 case (iFILTER_INCREASE):{
                     // On the automatic calibration's setup screen the filter
                     // encoder sets the L44 turns; elsewhere the measured power
+                    // (diode bridge: the bands instead, it has no L44)
                     if (powerSM.state_id == PowerCalSm_StateId_SETUP)
+#ifdef USE_ANALOG_SWR
+                        ChangeAutoCalBands(+1);
+                    else if (AutoCalEditingStandard())   // a resistor's measured value
+                        ChangeAutoCalStandard(+1);
+#else
                         ChangeAutoCalTurns(+1);
+#endif
                     else
                         IncrementCalibrationPower();
                     break;
                 }
                 case (iFILTER_DECREASE):{
                     if (powerSM.state_id == PowerCalSm_StateId_SETUP)
+#ifdef USE_ANALOG_SWR
+                        ChangeAutoCalBands(-1);
+                    else if (AutoCalEditingStandard())
+                        ChangeAutoCalStandard(-1);
+#else
                         ChangeAutoCalTurns(-1);
+#endif
                     else
                         DecrementCalibrationPower();
                     break;

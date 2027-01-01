@@ -204,8 +204,16 @@ void setSyncProvider(getExternalTime getTimeFunction) {
 
 // Note: initTempMon is defined in Globals.cpp, no mock needed
 
-int64_t tstart;
-int64_t tstartMicros;
+// The host clock. tv_sec is 32 bits on Windows, so widen it before scaling: the
+// product overflowed, and MyDelay() never ended in a test that had not called
+// StartMillis(). Time starts at zero with the program, as on the radio.
+static int64_t HostMicros(void){
+    struct timeval tv;
+    gettimeofday(&tv,NULL);
+    return (int64_t)1000000 * tv.tv_sec + tv.tv_usec;
+}
+int64_t tstart = HostMicros() / 1000;
+int64_t tstartMicros = HostMicros();
 
 void cli(void){}
 void sei(void){}
@@ -214,8 +222,8 @@ void delayMicroseconds(uint32_t usec){}
 void StartMillis(void){
     struct timeval tv;
     gettimeofday(&tv,NULL);
-    tstart = (int64_t)(1000 * tv.tv_sec) + (int64_t)((float32_t)tv.tv_usec/1000);
-    tstartMicros = (int64_t)(1000000 * tv.tv_sec) + (int64_t)tv.tv_usec;
+    tstart = (int64_t)1000 * tv.tv_sec + (int64_t)((float32_t)tv.tv_usec/1000);
+    tstartMicros = (int64_t)1000000 * tv.tv_sec + (int64_t)tv.tv_usec;
 }
 
 void AddMillisTime(uint64_t delta_ms){
@@ -226,13 +234,13 @@ void AddMillisTime(uint64_t delta_ms){
 int64_t millis(void){
     struct timeval tv;
     gettimeofday(&tv,NULL);
-    return (int64_t)(1000 * tv.tv_sec) + (int64_t)((float32_t)tv.tv_usec/1000) - tstart;
+    return (int64_t)1000 * tv.tv_sec + (int64_t)((float32_t)tv.tv_usec/1000) - tstart;
 }
 
 uint32_t micros(void){
     struct timeval tv;
     gettimeofday(&tv,NULL);
-    int64_t current_micros = (int64_t)(1000000 * tv.tv_sec) + (int64_t)tv.tv_usec;
+    int64_t current_micros = (int64_t)1000000 * tv.tv_sec + (int64_t)tv.tv_usec;
     return (uint32_t)(current_micros - tstartMicros);
 }
 
@@ -257,6 +265,37 @@ void pinMode(uint16_t pin, uint8_t val){
 uint8_t getPinMode(uint16_t pin){
     if (pin < NUMPINS) return pin_mode[pin];
     return 0;
+}
+
+// Analog input: Teensyduino's defaults are 10 bits and averaging 4
+static int analog_value[NUMPINS];
+static uint32_t analog_count[NUMPINS];
+static unsigned int analog_resolution = 10;
+static unsigned int analog_averaging = 4;
+static int (*analog_provider)(uint8_t pin) = nullptr;
+
+int analogRead(uint8_t pin){
+    if (pin >= NUMPINS) return 0;
+    analog_count[pin]++;
+    if (analog_provider) return analog_provider(pin);
+    return analog_value[pin];
+}
+void SetAnalogReadProvider(int (*provider)(uint8_t pin)){ analog_provider = provider; }
+void analogReadResolution(unsigned int bits){ analog_resolution = bits; }
+void analogReadAveraging(unsigned int num){ analog_averaging = num; }
+void SetAnalogReadValue(uint8_t pin, int value){
+    if (pin < NUMPINS) analog_value[pin] = value;
+}
+unsigned int GetAnalogReadResolution(void){ return analog_resolution; }
+unsigned int GetAnalogReadAveraging(void){ return analog_averaging; }
+uint32_t GetAnalogReadCount(uint8_t pin){
+    return (pin < NUMPINS) ? analog_count[pin] : 0;
+}
+void ResetAnalogRead(void){
+    for (int i = 0; i < NUMPINS; i++){ analog_value[i] = 0; analog_count[i] = 0; }
+    analog_resolution = 10;
+    analog_averaging = 4;
+    analog_provider = nullptr;
 }
 
 // Interrupt function mocks

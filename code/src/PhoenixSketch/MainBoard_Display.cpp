@@ -97,7 +97,11 @@ void DrawATUStatusTable(void){
     tft.setFontScale((enum RA8875tsize)0);
     tft.setTextColor(ATUAntennaEnabled(ant) ? RA8875_GREEN : RA8875_YELLOW);
     snprintf(buf, sizeof(buf), "ATU %s on this antenna. Tune power %.1f W. HOME to return.",
+#ifdef USE_ANALOG_SWR
+             ATUAntennaEnabled(ant) ? "enabled" : "bypassed", (double)ATUTunePower_W());
+#else
              ATUAntennaEnabled(ant) ? "enabled" : "bypassed", (double)ED.ATU_TunePower_W);
+#endif
     tft.setCursor(10, 42);
     tft.print(buf);
 
@@ -250,6 +254,28 @@ void DrawBIT(void){
         }
         yoff += 30;
         #endif  //V12_LPF_SWR_AD7991
+
+        #ifdef USE_ANALOG_SWR
+        {
+            // The diode detectors on Teensy pins 26/27: with no RF both should
+            // sit near 0 V. One read now; above 100 mV is RF or a fault.
+            SampleSWRBridgeZero();
+            float32_t zf, zr;
+            bool quiet = GetSWRBridgeZero(&zf, &zr);
+            tft.setTextColor(quiet ? RA8875_GREEN : RA8875_YELLOW);
+            tft.setCursor(3 * tft.getFontWidth(), WINDOW_HEIGHT/10 + yoff);
+            tft.print("SWR bridge, analog diode:");
+            if (quiet)
+                sprintf(tmpbuf, "%.0f/%.0f mV", zf, zr);
+            else
+                sprintf(tmpbuf, "pins 26/27");
+            tft.setCursor(col1, WINDOW_HEIGHT/10 + yoff);
+            tft.print(tmpbuf);
+            tft.setCursor(col2, WINDOW_HEIGHT/10 + yoff);
+            tft.print(quiet ? "PASS" : "CHECK");
+            yoff += 30;
+        }
+        #endif  //USE_ANALOG_SWR
 
         #ifdef ATU_PRESENT
         // Both ATU expanders are on Wire2 (the front panel's 0x20/0x21 are on Wire1)

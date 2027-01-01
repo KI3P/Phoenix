@@ -51,6 +51,9 @@ If not, see <https://www.gnu.org/licenses/>.
 
 #include "SDT.h"
 #include "LPFBoard_AD7991.h"
+#ifdef USE_ANALOG_SWR
+#include "SWRDiode.h"
+#endif
 
 // LPF_Register bit map:
 // Bit   Pin    Description     Receive            Transmit
@@ -540,13 +543,58 @@ static float32_t swr;
 static uint32_t swr_last_update_ms = 0;
 
 #ifdef USE_ANALOG_SWR
-// ---------- Analog SWR pins ----------
+// ---------- Analog SWR (diode detectors on Teensy pins 26/27) ----------
+// The Teensy 4.1 ADC reads 0 to 3.3 V. Twelve bits give 0.8 mV a count, and the
+// hardware averages 16 conversions per analogRead(), tens of microseconds for
+// both pins: well inside the 10 ms between readings, and short against the
+// ~220 us time constant of the detectors' hold capacitors.
 static const int SWR_FWD_PIN = 26;   // A12 forward
 static const int SWR_REV_PIN = 27;   // A13 reverse
-static float32_t rawFwdOld = 0.0f;
-static float32_t rawRevOld = 0.0f;
-static const float32_t ADC_COUNTS = 1024.0f;   // 10-bit counts
-static const float32_t ADC_VREF   = 3.3f;      // volts
+static const int ADC_BITS = 12;
+static const int ADC_AVERAGING = 16;
+static const float32_t ADC_COUNTS = 4096.0f;   // 12-bit counts
+static const float32_t ADC_FULL_SCALE_MV = 3300.0f;
+static const int ADC_CLIP_COUNTS = 4095;       // a reading this high may be clipped
+
+// Running averages of the raw counts, for ReadADCFwdRaw() / ReadADCRefRaw()
+static float32_t adcF_sRaw = 0.0f;
+static float32_t adcR_sRaw = 0.0f;
+
+// Pin voltage with no RF, learned while receiving (SampleSWRBridgeZero)
+#define SWR_ZERO_MAX_MV 100.0f     // a "zero" above this is RF, not offset
+#define SWR_ZERO_EMA_ALPHA 0.05f
+static float32_t zeroF_mV = 0.0f;
+static float32_t zeroR_mV = 0.0f;
+static bool zeroValid = false;
+
+static uint32_t bridgeClipped = 0;   // readings at the ADC's full scale, since the last clear
+
+static float32_t CountsToMV(int counts){
+    return (float32_t)counts * ADC_FULL_SCALE_MV / ADC_COUNTS;
+}
+
+/** A detector channel's parameters from ED: 0 forward, 1 reflected */
+static struct SWRDiodeChannel DiodeChannel(int c){
+    struct SWRDiodeChannel ch = {ED.SWRDiode_k[c], ED.SWRDiode_IsRL_V[c], ED.SWRDiode_nVt_V[c]};
+    return ch;
+}
+
+void DiodeLinePowers(float32_t fwd_mV, float32_t ref_mV, float32_t *pf_W, float32_t *pr_W){
+    // Before the first receive-time zero, measure from 0 mV
+    float32_t zF = zeroValid ? zeroF_mV : 0.0f;
+    float32_t zR = zeroValid ? zeroR_mV : 0.0f;
+    int32_t band = ED.currentBand[ED.activeVFO];
+    struct SWRDiodeChannel chF = DiodeChannel(0), chR = DiodeChannel(1);
+    *pf_W = SWRDiodePower_W(SWRDiodeVpFromPin(fwd_mV, zF, &chF), ED.SWRDiode_Coupling_dB[band][0]);
+    *pr_W = SWRDiodePower_W(SWRDiodeVpFromPin(ref_mV, zR, &chR), ED.SWRDiode_Coupling_dB[band][1]);
+}
+
+/** Read both detector pins once, in counts; true if either is at full scale */
+static bool ReadBridgePins(int *cF, int *cR){
+    *cF = analogRead(SWR_FWD_PIN);
+    *cR = analogRead(SWR_REV_PIN);
+    return (*cF >= ADC_CLIP_COUNTS || *cR >= ADC_CLIP_COUNTS);
+}
 #endif
 
 #ifndef USE_ANALOG_SWR
@@ -597,6 +645,11 @@ static float32_t SWRFromPowers(float32_t fwd_W, float32_t ref_W){
  * - ED.SWR_R_SlopeAdj[band]: Reflected channel slope adjustment
  * - ED.SWR_R_Offset[band]: Reflected channel offset
  *
+ * With USE_ANALOG_SWR the detectors are BAS70 diodes read on Teensy pins 26/27,
+ * and step 2 is the diode model instead (SWRDiode.h, DiodeLinePowers()): pin mV
+ * less the receive-time zero, to the peak RF voltage at each termination, to
+ * line power through the band's coupling (ED.SWRDiode_*).
+ *
  * Results are stored in module-level variables accessed via ReadSWR(),
  * ReadForwardPower(), and ReadReflectedPower().
  *
@@ -607,21 +660,20 @@ void PerformSWRBridgeReading(void) {
 
 #ifdef USE_ANALOG_SWR
     // ===== ANALOG SWR (Teensy pins 26/27) =====
-    float32_t rawFwd = (float32_t)analogRead(SWR_FWD_PIN);
-    float32_t rawRev = (float32_t)analogRead(SWR_REV_PIN);
+    int cF, cR;
+    if (ReadBridgePins(&cF, &cR)) bridgeClipped++;
+    AccumulateSWRBridgeStats(CountsToMV(cF), CountsToMV(cR));
+    adcF_sRaw = 0.1f * (float32_t)cF + 0.9f * adcF_sRaw;
+    adcR_sRaw = 0.1f * (float32_t)cR + 0.9f * adcR_sRaw;
 
-    // counts -> volts
-    float32_t Vfwd = (rawFwd / ADC_COUNTS) * ADC_VREF;
-    float32_t Vrev = (rawRev / ADC_COUNTS) * ADC_VREF;
-
-    // 20 dB coupler assumed => x10 voltage. Square before averaging: the mean
-    // of the voltage is not the mean power on a modulated signal.
-    float32_t pf = powf(Vfwd * 10.0f, 2.0f) / 50.0f;
-    float32_t pr = powf(Vrev * 10.0f, 2.0f) / 50.0f;
+    // Pin voltage -> peak RF voltage at each termination (the diode model,
+    // SWRDiode.h) -> power on the line through the band's coupling. Each
+    // reading is turned into watts before averaging: the mean of the voltage
+    // is not the mean power on a modulated signal.
+    float32_t pf, pr;
+    DiodeLinePowers(CountsToMV(cF), CountsToMV(cR), &pf, &pr);
     Pf_W = SWR_POWER_EMA_ALPHA * pf + (1.0f - SWR_POWER_EMA_ALPHA) * Pf_W;
     Pr_W = SWR_POWER_EMA_ALPHA * pr + (1.0f - SWR_POWER_EMA_ALPHA) * Pr_W;
-    rawFwdOld = rawFwd;
-    rawRevOld = rawRev;
     PowerMeterAddBridgeSample(pf, pr, millis());
 
     swr = SWRFromPowers(Pf_W, Pr_W);
@@ -673,12 +725,12 @@ float32_t ReadADCRefRaw(void){
     return adcR_sRaw;
 }
 #else
-// Analog mode: AD7991 raw values don't exist
+// Analog mode: running averages of the 12-bit pin counts
 float32_t ReadADCFwdRaw(void){
-    return 0.0f;
+    return adcF_sRaw;
 }
 float32_t ReadADCRefRaw(void){
-    return 0.0f;
+    return adcR_sRaw;
 }
 #endif
 
@@ -695,6 +747,9 @@ void ClearSWRBridgeStats(void){
     bridgeRejected = 0;
     bridgeSum[0] = bridgeSum[1] = 0;
     bridgeSumSq[0] = bridgeSumSq[1] = 0;
+#ifdef USE_ANALOG_SWR
+    bridgeClipped = 0;
+#endif
 }
 
 void AccumulateSWRBridgeStats(float32_t fwd_mV, float32_t ref_mV){
@@ -716,8 +771,42 @@ void SampleSWRBridge(void){
     float32_t fwd = (float32_t)swrADC.readADCsingle(0);
     float32_t ref = (float32_t)swrADC.readADCsingle(1);
     AccumulateSWRBridgeStats(fwd * VREF_MV / 4096., ref * VREF_MV / 4096.);
+#else
+    int cF, cR;
+    if (ReadBridgePins(&cF, &cR)) bridgeClipped++;
+    AccumulateSWRBridgeStats(CountsToMV(cF), CountsToMV(cR));
 #endif
 }
+
+#ifdef USE_ANALOG_SWR
+void SampleSWRBridgeZero(void){
+    int cF, cR;
+    ReadBridgePins(&cF, &cR);
+    float32_t f = CountsToMV(cF);
+    float32_t r = CountsToMV(cR);
+    // Leave out a reading with RF on it: a strong signal on the antenna, or
+    // the hold capacitors still discharging just after transmit
+    if (f > SWR_ZERO_MAX_MV || r > SWR_ZERO_MAX_MV) return;
+    if (!zeroValid){
+        zeroF_mV = f;
+        zeroR_mV = r;
+        zeroValid = true;
+        return;
+    }
+    zeroF_mV = SWR_ZERO_EMA_ALPHA * f + (1.0f - SWR_ZERO_EMA_ALPHA) * zeroF_mV;
+    zeroR_mV = SWR_ZERO_EMA_ALPHA * r + (1.0f - SWR_ZERO_EMA_ALPHA) * zeroR_mV;
+}
+
+bool GetSWRBridgeZero(float32_t *fwd_mV, float32_t *ref_mV){
+    *fwd_mV = zeroF_mV;
+    *ref_mV = zeroR_mV;
+    return zeroValid;
+}
+
+uint32_t GetSWRBridgeClipped(void){
+    return bridgeClipped;
+}
+#endif
 
 void GetSWRBridgeStats(SWRBridgeStats *stats){
     float32_t mean[2] = {0, 0}, sd[2] = {0, 0};
@@ -799,16 +888,20 @@ errno_t InitSWRControl(void){
     pinMode(SWR_FWD_PIN, INPUT);
     pinMode(SWR_REV_PIN, INPUT);
 
-    // Force the resolution to match ADC_COUNTS=1024
-    analogReadResolution(10);
+    // 12 bits to match ADC_COUNTS, with hardware averaging
+    analogReadResolution(ADC_BITS);
+    analogReadAveraging(ADC_AVERAGING);
 
     bit_results.V12_LPF_AD7991_present = false;
 
     Pf_W = 0.0f;
     Pr_W = 0.0f;
     swr  = 1.0f;
-    rawFwdOld = 0.0f;
-    rawRevOld = 0.0f;
+    adcF_sRaw = 0.0f;
+    adcR_sRaw = 0.0f;
+    zeroF_mV = 0.0f;
+    zeroR_mV = 0.0f;
+    zeroValid = false;
   
     return ESUCCESS;
 

@@ -1,6 +1,7 @@
 #include "gtest/gtest.h"
 
 #include "../src/PhoenixSketch/SDT.h"
+#include "SWRTestMode.h"
 #include "../src/PhoenixSketch/LPFBoard.h"
 
 // Helper functions to access the internal register state (defined in LPFBoard.cpp)
@@ -1759,14 +1760,14 @@ protected:
     }
 };
 
-TEST_F(SWRBridgePowerTest, SteadyCarrierReadsItsPower){
+TEST_F(SWRBridgePowerTest, AD7991_ONLY(SteadyCarrierReadsItsPower)){
     Steady(40.0f, 9.54f);                 // 10 W, SWR 2
     Read(300);
     EXPECT_NEAR(ReadForwardPower(), 10.0f, 0.05f);
     EXPECT_NEAR(ReadSWR(), 2.0f, 0.02f);
 }
 
-TEST_F(SWRBridgePowerTest, ModulatedSignalAveragesInWatts){
+TEST_F(SWRBridgePowerTest, AD7991_ONLY(ModulatedSignalAveragesInWatts)){
     // Half the readings at 10 W, half at 1 W: the average power is 5.5 W. The
     // mean in dB would be 35 dBm, 3.2 W.
     bridgeFwd_mV[0] = LineDbmToMV(40.0f); bridgeFwd_mV[1] = LineDbmToMV(30.0f);
@@ -1779,7 +1780,7 @@ TEST_F(SWRBridgePowerTest, ModulatedSignalAveragesInWatts){
     EXPECT_NEAR(PowerMeterSWR(millis()), 2.0f, 0.02f);
 }
 
-TEST_F(SWRBridgePowerTest, FailedReadIsLeftOut){
+TEST_F(SWRBridgePowerTest, AD7991_ONLY(FailedReadIsLeftOut)){
     Steady(40.0f, 20.0f);
     Read(300);
     // One pair of reads fails: readADCsingle() returns 65535, which in watts
@@ -1792,10 +1793,195 @@ TEST_F(SWRBridgePowerTest, FailedReadIsLeftOut){
     EXPECT_LT(ReadSWR(), 1.3f);
 }
 
-TEST_F(SWRBridgePowerTest, SWRStaysFiniteWhenReflectedExceedsForward){
+TEST_F(SWRBridgePowerTest, AD7991_ONLY(SWRStaysFiniteWhenReflectedExceedsForward)){
     bridgeFwd_mV[0] = bridgeFwd_mV[1] = LineDbmToMV(30.0f);
     bridgeRef_mV[0] = bridgeRef_mV[1] = LineDbmToMV(31.0f);
     Read(300);
     EXPECT_TRUE(std::isfinite(ReadSWR()));
     EXPECT_GT(ReadSWR(), 100.0f);
 }
+
+#ifdef USE_ANALOG_SWR
+// ================== ANALOG (DIODE DETECTOR) FRONT END ==================
+// Forward detector on pin 26, reflected on pin 27, read by the Teensy's own ADC
+// at 12 bits: 3300 mV is 4096 counts.
+
+// Defined in LPFBoard.cpp, declared in no header
+float32_t ReadADCFwdRaw(void);
+float32_t ReadADCRefRaw(void);
+
+class AnalogBridgeTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        ResetAnalogRead();
+        ASSERT_EQ(InitSWRControl(), ESUCCESS);
+        ClearSWRBridgeStats();
+        PowerMeterReset();
+    }
+    void TearDown() override {
+        ResetAnalogRead();
+    }
+    void Pins(int fwdCounts, int refCounts){
+        SetAnalogReadValue(26, fwdCounts);
+        SetAnalogReadValue(27, refCounts);
+    }
+};
+
+TEST_F(AnalogBridgeTest, InitSelectsTwelveBitsWithAveraging){
+    EXPECT_EQ(GetAnalogReadResolution(), 12u);
+    EXPECT_EQ(GetAnalogReadAveraging(), 16u);
+    EXPECT_FALSE(bit_results.V12_LPF_AD7991_present);
+}
+
+TEST_F(AnalogBridgeTest, SampleReadsBothPinsInMillivolts){
+    Pins(2048, 1024);                  // 1650 mV and 825 mV
+    SampleSWRBridge();
+    SampleSWRBridge();
+    SWRBridgeStats st;
+    GetSWRBridgeStats(&st);
+    EXPECT_EQ(st.n, 2u);
+    EXPECT_EQ(st.rejected, 0u);
+    EXPECT_NEAR(st.fwdMean_mV, 1650.0f, 0.01f);
+    EXPECT_NEAR(st.refMean_mV, 825.0f, 0.01f);
+    EXPECT_NEAR(st.fwdSD_mV, 0.0f, 0.01f);
+    EXPECT_EQ(GetAnalogReadCount(26), 2u);
+    EXPECT_EQ(GetAnalogReadCount(27), 2u);
+}
+
+TEST_F(AnalogBridgeTest, TransmitReadingsFeedTheStatisticsAndTheRawAverage){
+    Pins(1000, 200);
+    for (int i = 0; i < 200; i++){
+        PerformSWRBridgeReading();
+        AddMillisTime(11);
+    }
+    SWRBridgeStats st;
+    GetSWRBridgeStats(&st);
+    EXPECT_EQ(st.n, 200u);
+    EXPECT_NEAR(st.fwdMean_mV, 1000.0f * 3300.0f / 4096.0f, 0.01f);
+    EXPECT_NEAR(st.refMean_mV, 200.0f * 3300.0f / 4096.0f, 0.01f);
+    // The 0.1/0.9 running average of the counts has settled
+    EXPECT_NEAR(ReadADCFwdRaw(), 1000.0f, 0.1f);
+    EXPECT_NEAR(ReadADCRefRaw(), 200.0f, 0.1f);
+    EXPECT_GT(ReadForwardPower(), 0.0f);
+    EXPECT_GT(ReadSWR(), 1.0f);
+}
+
+TEST_F(AnalogBridgeTest, FullScaleReadingsAreCountedAsClipped){
+    Pins(4095, 100);
+    SampleSWRBridge();
+    Pins(4094, 4095);
+    SampleSWRBridge();
+    Pins(4000, 100);
+    PerformSWRBridgeReading();
+    EXPECT_EQ(GetSWRBridgeClipped(), 2u);
+    SWRBridgeStats st;
+    GetSWRBridgeStats(&st);
+    EXPECT_EQ(st.n, 3u) << "a clipped reading is still a reading";
+    ClearSWRBridgeStats();
+    EXPECT_EQ(GetSWRBridgeClipped(), 0u);
+}
+
+TEST_F(AnalogBridgeTest, ZeroIsLearnedFromQuietPinsOnly){
+    float32_t f, r;
+    EXPECT_FALSE(GetSWRBridgeZero(&f, &r)) << "no zero before the first reading";
+
+    Pins(25, 50);                      // 20.1 mV, 40.3 mV
+    SampleSWRBridgeZero();
+    ASSERT_TRUE(GetSWRBridgeZero(&f, &r));
+    EXPECT_NEAR(f, 25.0f * 3300.0f / 4096.0f, 0.01f);
+    EXPECT_NEAR(r, 50.0f * 3300.0f / 4096.0f, 0.01f);
+
+    // RF on a pin: left out
+    Pins(25, 500);
+    SampleSWRBridgeZero();
+    GetSWRBridgeZero(&f, &r);
+    EXPECT_NEAR(r, 50.0f * 3300.0f / 4096.0f, 0.01f);
+
+    // A new offset is followed slowly
+    Pins(0, 0);
+    for (int i = 0; i < 200; i++) SampleSWRBridgeZero();
+    GetSWRBridgeZero(&f, &r);
+    EXPECT_NEAR(f, 0.0f, 0.01f);
+    EXPECT_NEAR(r, 0.0f, 0.01f);
+
+    // The zero does not touch the bridge statistics
+    SWRBridgeStats st;
+    GetSWRBridgeStats(&st);
+    EXPECT_EQ(st.n, 0u);
+}
+
+// ---------- Power and SWR from the diode model ----------
+#include "../src/PhoenixSketch/SWRDiode.h"
+
+class AnalogBridgePowerTest : public AnalogBridgeTest {
+protected:
+    int32_t band;
+    float32_t coupling[2];
+    void SetUp() override {
+        AnalogBridgeTest::SetUp();
+        band = ED.currentBand[ED.activeVFO];
+        ED.currentBand[ED.activeVFO] = BAND_20M;
+        coupling[0] = ED.SWRDiode_Coupling_dB[BAND_20M][0];
+        coupling[1] = ED.SWRDiode_Coupling_dB[BAND_20M][1];
+        // Learn the zero as the radio does while receiving: 2 counts, 1.6 mV
+        Pins(2, 2);
+        for (int i = 0; i < 20; i++) SampleSWRBridgeZero();
+    }
+    void TearDown() override {
+        ED.SWRDiode_Coupling_dB[BAND_20M][0] = coupling[0];
+        ED.SWRDiode_Coupling_dB[BAND_20M][1] = coupling[1];
+        ED.currentBand[ED.activeVFO] = band;
+        AnalogBridgeTest::TearDown();
+    }
+    static int Counts(float32_t mV){ return (int)lroundf(mV * 4096.0f / 3300.0f); }
+    /** Transmit long enough for the 0.1/0.9 running averages to settle */
+    void Transmit(float32_t fwd_mV, float32_t ref_mV){
+        Pins(Counts(fwd_mV), Counts(ref_mV));
+        for (int i = 0; i < 200; i++){
+            PerformSWRBridgeReading();
+            AddMillisTime(11);
+        }
+    }
+    static float32_t dBm(float32_t W){ return 10.0f * log10f(1000.0f * W); }
+};
+
+TEST_F(AnalogBridgePowerTest, BenchReadingsGiveTheMeterPower){
+    // 20 m into 50 Ohm, 2026-11-24: HP363 dBm and the forward pin's mean (CAT BR)
+    struct { float32_t meter_dBm, pin_mV; } bench[] = {
+        {39.6f, 2268.8f}, {37.3f, 1712.1f}, {33.8f, 1109.3f}, {30.4f, 684.6f}, {27.2f, 415.1f},
+    };
+    for (auto &b : bench){
+        Transmit(b.pin_mV, 1.6f);
+        EXPECT_NEAR(dBm(ReadForwardPower()), b.meter_dBm, 0.4f) << "pin " << b.pin_mV << " mV";
+        EXPECT_NEAR(ReadReflectedPower(), 0.0f, 1e-3f);
+        EXPECT_NEAR(ReadSWR(), 1.0f, 0.01f) << "the dummy load: no reflection above the zero";
+    }
+}
+
+TEST_F(AnalogBridgePowerTest, ReflectionStandardsReadTheirSWR){
+    struct SWRDiodeChannel ch = {ED.SWRDiode_k[0], ED.SWRDiode_IsRL_V[0], ED.SWRDiode_nVt_V[0]};
+    float32_t vpF = SWRDiodeVpFromPower(10.0f, 20.0f);
+    float32_t zero = 2.0f * 3300.0f / 4096.0f;
+    // 25.7 Ohm: |Gamma| 0.321, SWR 1.95; 90.8 Ohm: 0.290, SWR 1.82
+    struct { float32_t gamma, swr; } std_[] = {{0.321f, 1.946f}, {0.290f, 1.817f}};
+    for (auto &s : std_){
+        Transmit(SWRDiodePinFromVp(vpF, zero, &ch), SWRDiodePinFromVp(s.gamma * vpF, zero, &ch));
+        EXPECT_NEAR(ReadForwardPower(), 10.0f, 0.1f);
+        EXPECT_NEAR(ReadReflectedPower(), 10.0f * s.gamma * s.gamma, 0.03f);
+        EXPECT_NEAR(ReadSWR(), s.swr, 0.02f);
+    }
+}
+
+TEST_F(AnalogBridgePowerTest, TheBandsCouplingScalesThePower){
+    Transmit(1712.1f, 1.6f);
+    float32_t p20 = ReadForwardPower();
+    ED.SWRDiode_Coupling_dB[BAND_20M][0] = 21.0f;
+    Transmit(1712.1f, 1.6f);
+    EXPECT_NEAR(dBm(ReadForwardPower()) - dBm(p20), 1.0f, 0.02f);
+}
+
+TEST_F(AnalogBridgePowerTest, ThePowerMeterGetsTheModelsPower){
+    Transmit(2268.8f, 1.6f);
+    EXPECT_NEAR(PowerMeterBridgeAvg_W(millis()), ReadForwardPower(), 0.05f);
+}
+#endif // USE_ANALOG_SWR
